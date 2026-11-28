@@ -1,7 +1,11 @@
 // Scene.qml
-// The 3D explainer scene of the Automata Lab: states and arrows of the automaton held by
-// `sceneModel` (C++), on a black background with a vignette and depth fog. The camera drifts
-// slowly while idle; drag to orbit, wheel to zoom, double-click to reset.
+// The 3D narrated explainer of the Automata Lab, driven by `controller` (C++): the automaton
+// of the stage (and, during the subset construction, the input NFA above it), particles,
+// snap boxes and the test-word token, on a black background with a vignette, depth fog and
+// bloom. Overlays: the word strip (top) and the subtitle (bottom).
+// Camera: while an animation plays it zooms onto what the current step or move is about, and
+// otherwise frames the whole stage. It drifts slowly when idle; drag to orbit, wheel to zoom,
+// double-click to reset.
 import QtQuick
 import QtQuick.Shapes
 import QtQuick3D
@@ -11,10 +15,12 @@ import MiniCompiler.Explainer
 Item {
     id: root
 
-    required property SceneModel sceneModel
+    required property ExplainerController controller
     property bool idleDrift: true
 
-    // Camera, in degrees and as a factor of the distance that fits the whole automaton.
+    readonly property real speed: controller.speed
+
+    // Camera, in degrees and as a factor of the distance that fits the target.
     readonly property real homePitch: -9
     property real yaw: 0
     property real pitch: homePitch
@@ -24,18 +30,29 @@ Item {
 
     readonly property color backgroundColor: "#060a13"
 
-    // Distance at which the whole automaton fits the view, for the current window shape.
+    // What the camera frames: the focus of the current beat while playing, else everything.
+    readonly property bool following: (controller.playing || controller.wordVisible) && controller.hasFocus
+    readonly property vector3d targetCenter: following ? controller.focusCenter : controller.sceneCenter
+    readonly property vector3d targetExtent: following ? controller.focusExtent : controller.sceneExtent
+
+    readonly property bool subtitleShown: controller.subtitle.length > 0
+    // How far the picture is lifted so the subtitle does not hide its bottom.
+    readonly property real subtitleLift: subtitleShown
+        ? fitDistance * zoom * Math.tan(camera.fieldOfView * Math.PI / 360) * 0.22 : 0
+
+    // Distance at which the target fits the view, for the current window shape.
     readonly property real fitDistance: {
-        const e = sceneModel.extent
+        const e = targetExtent
         const verticalFov = camera.fieldOfView * Math.PI / 180
         const aspect = Math.max(0.2, view.width / Math.max(1, view.height))
         const horizontalFov = 2 * Math.atan(Math.tan(verticalFov / 2) * aspect)
-        // A tiny automaton is not blown up to fill the view: at least this much is framed.
-        const halfWidth = Math.max(e.x, 620) / 2 + 30
-        const halfHeight = Math.max(e.y, 300) / 2 + 30
+        // A tiny automaton (or focus) is not blown up to fill the view.
+        const halfWidth = Math.max(e.x, following ? 640 : 620) / 2 + 30
+        // The subtitle covers the bottom of the view: keep room for it.
+        const halfHeight = (Math.max(e.y, following ? 340 : 300) / 2 + 30) * (subtitleShown ? 1.3 : 1)
         const distance = Math.max(halfWidth / Math.tan(horizontalFov / 2),
                                   halfHeight / Math.tan(verticalFov / 2))
-        return Math.max(260, distance + e.z / 2)
+        return Math.max(220, distance + e.z / 2)
     }
 
     Rectangle {
@@ -77,16 +94,16 @@ Item {
                 density: 0.9
                 depthEnabled: true
                 depthNear: camera.z * 0.92
-                depthFar: camera.z * 2.1
+                depthFar: camera.z * 2.4
                 depthCurve: 1.2
             }
         }
 
         Node {
             id: pivot
-            position: root.sceneModel.center
+            position: root.targetCenter.minus(Qt.vector3d(0, root.subtitleLift, 0))
             eulerRotation: Qt.vector3d(root.pitch, root.yaw + root.drift, 0)
-            Behavior on position { Vector3dAnimation { duration: 650; easing.type: Easing.OutCubic } }
+            Behavior on position { Vector3dAnimation { duration: 900; easing.type: Easing.InOutCubic } }
 
             PerspectiveCamera {
                 id: camera
@@ -94,7 +111,7 @@ Item {
                 fieldOfView: 36
                 clipNear: 4
                 clipFar: 60000
-                Behavior on z { NumberAnimation { duration: 450; easing.type: Easing.OutCubic } }
+                Behavior on z { NumberAnimation { duration: 900; easing.type: Easing.InOutCubic } }
 
                 // Key light rides with the camera: highlights stay on the visible side.
                 DirectionalLight {
@@ -105,7 +122,15 @@ Item {
             }
         }
 
-        // White radial gradient, rendered once and shared by every state's glow.
+        // Cool rim light from behind and below.
+        DirectionalLight {
+            eulerRotation: Qt.vector3d(30, 160, 0)
+            color: "#3b5cff"
+            brightness: 0.45
+        }
+
+        // Shared by every arrow (the shader bends it) and every glow.
+        EdgeMeshGeometry { id: sharedEdgeMesh }
         Texture {
             id: sharedHalo
             sourceItem: Shape {
@@ -125,45 +150,102 @@ Item {
             }
         }
 
-        // Cool rim light from behind and below.
-        DirectionalLight {
-            eulerRotation: Qt.vector3d(30, 160, 0)
-            color: "#3b5cff"
-            brightness: 0.45
+        AutomatonLayer {
+            scene: root.controller.secondary
+            viewCamera: camera
+            haloTexture: sharedHalo
+            edgeMesh: sharedEdgeMesh
+            speed: root.speed
         }
-
-        // Start arrow, coming in from outside the picture.
-        Model {
-            visible: !root.sceneModel.empty
-            geometry: TubeGeometry {
-                p0: root.sceneModel.startFrom
-                p3: root.sceneModel.startTo
-                p1: p0.times(2 / 3).plus(p3.times(1 / 3))
-                p2: p0.times(1 / 3).plus(p3.times(2 / 3))
-                radius: 1.8
-                arrowLength: 14
-                arrowRadius: 5.5
-            }
-            materials: PrincipledMaterial {
-                baseColor: "#c9d8ff"
-                emissiveFactor: Qt.vector3d(0.25, 0.32, 0.5)
-                roughness: 0.3
-                cullMode: Material.NoCulling
-            }
+        AutomatonLayer {
+            scene: root.controller.primary
+            viewCamera: camera
+            haloTexture: sharedHalo
+            edgeMesh: sharedEdgeMesh
+            speed: root.speed
         }
 
         Repeater3D {
-            model: root.sceneModel.edges
-            delegate: EdgeTube { viewCamera: camera }
-        }
-
-        Repeater3D {
-            model: root.sceneModel.nodes
-            delegate: StateNode {
+            model: root.controller.particles
+            delegate: ParticleDot {
                 viewCamera: camera
                 haloTexture: sharedHalo
-                radius: root.sceneModel.stateRadius
-                ringRadius: root.sceneModel.ringRadius
+            }
+        }
+        Repeater3D {
+            model: root.controller.boxes
+            delegate: SnapBox {}
+        }
+
+        // The test-word token: travels the path move by move; green on accept, red and
+        // fading where the run gets stuck.
+        Node {
+            id: token
+            visible: root.controller.tokenVisible && tokenFade > 0
+            property real tokenFade: 1
+            readonly property color colour: Colors.tone(root.controller.tokenTone)
+            BezierFollower {
+                id: tokenPath
+                p0: root.controller.tokenP0
+                p1: root.controller.tokenP1
+                p2: root.controller.tokenP2
+                p3: root.controller.tokenP3
+            }
+            position: tokenPath.position.plus(Qt.vector3d(0, 0, 30))
+            Connections {
+                target: root.controller
+                function onTokenChanged() {
+                    if (tokenRun.lastSerial !== root.controller.tokenSerial) {
+                        tokenRun.lastSerial = root.controller.tokenSerial
+                        tokenRun.stop()
+                        tokenFadeOut.stop()
+                        token.tokenFade = 1
+                        tokenPath.t = 0
+                        tokenRun.duration = Math.max(1, root.controller.tokenDuration)
+                        tokenRun.start()
+                    }
+                    if (root.controller.tokenFading && !tokenFadeOut.running)
+                        tokenFadeOut.start()
+                }
+            }
+            NumberAnimation {
+                id: tokenRun
+                property int lastSerial: -1
+                target: tokenPath
+                property: "t"
+                to: 1
+                easing.type: Easing.InOutSine
+            }
+            SequentialAnimation {
+                id: tokenFadeOut
+                PauseAnimation { duration: 700 }
+                NumberAnimation { target: token; property: "tokenFade"; to: 0; duration: 1400 }
+            }
+            Model {
+                source: "#Sphere"
+                scale: Qt.vector3d(0.22, 0.22, 0.22)
+                materials: PrincipledMaterial {
+                    baseColor: Qt.lighter(token.colour, 1.4)
+                    emissiveFactor: Qt.vector3d(token.colour.r * 2.5 * token.tokenFade,
+                                                token.colour.g * 2.5 * token.tokenFade,
+                                                token.colour.b * 2.5 * token.tokenFade)
+                    opacity: token.tokenFade
+                    alphaMode: PrincipledMaterial.Blend
+                }
+            }
+            Billboard {
+                viewCamera: camera
+                Model {
+                    source: "#Rectangle"
+                    scale: Qt.vector3d(0.9, 0.9, 1)
+                    materials: PrincipledMaterial {
+                        lighting: PrincipledMaterial.NoLighting
+                        baseColorMap: sharedHalo
+                        baseColor: Qt.rgba(token.colour.r, token.colour.g, token.colour.b, 0.9 * token.tokenFade)
+                        alphaMode: PrincipledMaterial.Blend
+                        blendMode: PrincipledMaterial.Screen
+                    }
+                }
             }
         }
     }
@@ -191,7 +273,6 @@ Item {
     }
 
     MouseArea {
-        id: mouse
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         property real lastX: 0
@@ -223,19 +304,115 @@ Item {
         }
     }
 
+    // ---- overlays ----
+
     Text {
         anchors.centerIn: parent
-        visible: root.sceneModel.empty && text.length > 0
-        text: root.sceneModel.message
+        visible: root.controller.primary.empty && text.length > 0
+        text: root.controller.message
         color: "#7d8aa3"
         font.pixelSize: 15
+    }
+
+    // Word strip of the test word: read characters, the current one, the one that failed.
+    Row {
+        id: wordStrip
+        visible: root.controller.wordVisible
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 14
+        spacing: 4
+        Repeater {
+            model: root.controller.wordVisible ? Math.max(1, root.controller.word.length) : 0
+            delegate: Rectangle {
+                required property int index
+                readonly property bool empty: root.controller.word.length === 0
+                readonly property bool read: index < root.controller.wordIndex
+                readonly property bool failed: index === root.controller.wordFailedIndex
+                                               && root.controller.verdict === 4
+                readonly property bool current: !read && index === root.controller.wordIndex
+                                                && root.controller.verdict === 0
+                width: 30
+                height: 34
+                radius: 6
+                color: failed ? Colors.reject
+                     : root.controller.verdict === 3 ? Qt.darker(Colors.accept, 2.2)
+                     : current ? Colors.symbol
+                     : read ? Qt.darker(Colors.active, 2.6) : "#1a2236"
+                border.color: failed ? "white" : current ? "white" : read ? Colors.active : "#34405c"
+                border.width: current || failed ? 2 : 1
+                Behavior on color { ColorAnimation { duration: 250 } }
+                Text {
+                    anchors.centerIn: parent
+                    text: parent.empty ? "ε" : root.controller.word.charAt(parent.index)
+                    color: parent.current || parent.failed ? "#0b0f18" : "white"
+                    font.family: "Consolas"
+                    font.pixelSize: 18
+                    font.bold: true
+                }
+            }
+        }
+    }
+    Text {
+        visible: root.controller.wordVisible && root.controller.verdict !== 0
+        anchors.top: wordStrip.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: 6
+        text: root.controller.verdict === 3 ? qsTr("ACCEPTED") : qsTr("REJECTED")
+        color: root.controller.verdict === 3 ? Colors.accept : Colors.reject
+        font.pixelSize: 15
+        font.bold: true
+        font.letterSpacing: 3
+    }
+
+    // Subtitle: the narration of the current beat.
+    Rectangle {
+        id: subtitleBox
+        visible: root.controller.subtitle.length > 0
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 30
+        width: Math.min(parent.width * 0.86, subtitleText.implicitWidth + 36)
+        height: subtitleText.height + 20
+        radius: 10
+        color: "#cc05080f"
+        border.color: "#2a3a5c"
+        Text {
+            id: subtitleText
+            anchors.centerIn: parent
+            width: Math.min(root.width * 0.86 - 36, implicitWidth)
+            text: root.controller.subtitle
+            color: "#eef3ff"
+            wrapMode: Text.WordWrap
+            horizontalAlignment: Text.AlignHCenter
+            font.pixelSize: Math.max(14, Math.min(22, root.height / 30))
+        }
+        Rectangle {
+            visible: root.controller.subtitleBadge.length > 0
+            anchors.right: parent.right
+            anchors.bottom: parent.top
+            anchors.bottomMargin: 4
+            width: badgeText.implicitWidth + 14
+            height: badgeText.implicitHeight + 6
+            radius: height / 2
+            color: "#3b2a6b"
+            border.color: "#a68bff"
+            Text {
+                id: badgeText
+                anchors.centerIn: parent
+                text: root.controller.subtitleBadge
+                color: "#e4dcff"
+                font.pixelSize: 11
+                font.bold: true
+            }
+        }
     }
 
     Text {
         anchors.left: parent.left
         anchors.bottom: parent.bottom
         anchors.margins: 10
-        visible: !root.sceneModel.empty
+        visible: !root.controller.primary.empty && !subtitleBox.visible
         text: qsTr("Drag to orbit · Wheel to zoom · Double-click to reset")
         color: "#5b6884"
         font.pixelSize: 11

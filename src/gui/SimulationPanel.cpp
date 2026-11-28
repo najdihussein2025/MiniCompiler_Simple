@@ -73,12 +73,7 @@ SimulationPanel::SimulationPanel(QWidget* parent)
     layout->addWidget(verdictLabel);
 
     replayTimer->setInterval(REPLAY_INTERVAL_MS);
-    connect(replayTimer, &QTimer::timeout, this, [this] {
-        if (path[shown].symbol != QString::fromStdString(EPSILON))
-            ++consumed;
-        ++shown;
-        showPosition();
-    });
+    connect(replayTimer, &QTimer::timeout, this, &SimulationPanel::advance);
     connect(runButton, &QPushButton::clicked, this, &SimulationPanel::run);
     connect(wordEdit, &QLineEdit::returnPressed, this, &SimulationPanel::run);
 }
@@ -98,6 +93,23 @@ void SimulationPanel::runWord(const QString& newWord)
 void SimulationPanel::stop()
 {
     replayTimer->stop();
+}
+
+void SimulationPanel::setManualPacing(bool on)
+{
+    manualPacing = on;
+    if (on)
+        replayTimer->stop();
+}
+
+void SimulationPanel::advance()
+{
+    if (shown >= int(path.size()))
+        return;
+    if (path[shown].symbol != QString::fromStdString(EPSILON))
+        ++consumed;
+    ++shown;
+    showPosition();
 }
 
 void SimulationPanel::clearResult()
@@ -122,8 +134,9 @@ void SimulationPanel::run()
     shown = 0;
     consumed = 0;
     verdictLabel->clear();
+    emit replayPrepared(word, path, result);
     showPosition();
-    if (!path.empty())
+    if (!path.empty() && !manualPacing)
         replayTimer->start();
 }
 
@@ -186,6 +199,7 @@ void SimulationPanel::showPosition()
         emit stepReached({automaton.startState}, {});
     else
         emit stepReached({path[shown - 1].to}, {{path[shown - 1].from, path[shown - 1].to}});
+    emit positionReached(shown);
 
     if (shown >= int(path.size())) {
         replayTimer->stop();

@@ -12,11 +12,19 @@
 #include "../core/automata/NfaToDfa.h"
 #include "../core/automata/RegexToNfa.h"
 
+#include "../core/automata/ExplanationBuilder.h"
+
 #ifdef HAS_3D_EXPLAINER
 #include "../explainer/Explainer3DView.h"
+#include "../explainer/ExplainerController.h"
+#include "../explainer/ExplainerPanel.h"
+
+#include <QShortcut>
+#include <QTimer>
 #endif
 
 #include <QButtonGroup>
+#include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -114,6 +122,7 @@ AutomataLabPage::AutomataLabPage(Compiler& compilerRef, QWidget* parent)
                 highlight(states);
             });
     connect(saveButton, &QPushButton::clicked, this, &AutomataLabPage::saveToStore);
+    connectExplainer();
 
     clearResults(QString());
     buildRegex(EXAMPLES[0]);
@@ -181,6 +190,12 @@ QWidget* AutomataLabPage::createSideColumn()
     layout->setSpacing(12);
     layout->addWidget(stepPanel);
     layout->addWidget(simulationPanel);
+#ifdef HAS_3D_EXPLAINER
+    if (view3d) {
+        explainerPanel = new ExplainerPanel(view3d->controller());
+        layout->addWidget(explainerPanel);
+    }
+#endif
     layout->addStretch();
     layout->addWidget(saveCard);
 
@@ -239,8 +254,15 @@ void AutomataLabPage::setThreeD(bool on)
 {
     if (!drawingStack)
         return;
+    if (!on) {
+        // The 2D view has no narrated playback: stop it (it is paced by the 3D beats).
+        stepPanel->stopPlaying();
+        endTrace();
+    }
     drawingStack->setCurrentIndex(on ? 1 : 0);
     viewButtons->button(on ? 1 : 0)->setChecked(true);
+    if (!on)
+        table->show();
 }
 
 bool AutomataLabPage::buildRegex(const QString& regex)
@@ -296,8 +318,10 @@ void AutomataLabPage::clearResults(const QString& error)
     view->clear();
 #ifdef HAS_3D_EXPLAINER
     if (view3d)
-        view3d->clear();
+        view3d->controller()->clear();
 #endif
+    narrations.clear();
+    endTrace();
     table->clearTable();
     stepPanel->clearSteps();
     simulationPanel->setAutomaton(Automaton());
@@ -314,8 +338,25 @@ void AutomataLabPage::selectStage(int stage)
     if (!built)
         return;
     simulationPanel->setAutomaton(results[stage].automaton);
+    endTrace();
+
+    // The narration of every step: deterministic sentences built from the step records.
+    narrations.clear();
+    for (const AlgorithmStep& step : results[stage].steps)
+        narrations << QString::fromStdString(ExplanationBuilder::forStep(step, stageInput(stage)));
+#ifdef HAS_3D_EXPLAINER
+    if (view3d) {
+        const StepAnimator::Stage kind = stage == NfaStage   ? StepAnimator::Stage::Nfa
+                                         : stage == DfaStage ? StepAnimator::Stage::Dfa
+                                                             : StepAnimator::Stage::Minimal;
+        view3d->controller()->setStage(kind, results[stage], stageInput(stage));
+    }
+#endif
     // Opens on the last step (the finished automaton); Reset / Play replays the algorithm.
+    quietStepChange = true;
     stepPanel->setSteps(results[stage].steps);
+    stepPanel->setNarrations(narrations);
+    quietStepChange = false;
     if (results[stage].steps.empty())
         showFinishedAutomaton();
 }
@@ -344,6 +385,22 @@ void AutomataLabPage::showStep(int index)
             active.insert(id);
     }
     highlight(active);
+
+#ifdef HAS_3D_EXPLAINER
+    if (view3d) {
+        // Only the current step animates (Play, Next, Prev); scrubbing and the page's own
+        // jumps show the step at once.
+        if (!quietStepChange && traceRunning) {
+            simulationPanel->stop();
+            endTrace();
+        }
+        const bool animate = threeDShown() && !quietStepChange && !stepPanel->isScrubbing();
+        const QString sentence = index < narrations.size() ? narrations[index] : QString();
+        view3d->controller()->showStep(index, animate, sentence);
+        if (explainerPanel)
+            explainerPanel->setContext(stepFacts(index), sentence);
+    }
+#endif
 }
 
 // A test word always runs on the finished automaton, so jump to the last step first.
@@ -351,21 +408,21 @@ void AutomataLabPage::showFinishedAutomaton()
 {
     stepPanel->stopPlaying();
     const int last = stepPanel->stepCount() - 1;
+    quietStepChange = true;
     if (last < 0) {
         showAutomatonInViews(results[currentStage].automaton);
         table->showAutomaton(results[currentStage].automaton);
     } else if (stepPanel->currentStep() != last) {
         stepPanel->showStep(last);
+    } else {
+        showStep(last);   // redraw it (a stopped animation may have left it half-way)
     }
+    quietStepChange = false;
 }
 
 void AutomataLabPage::highlight(const std::set<int>& stateIds)
 {
     view->highlightStates(stateIds);
-#ifdef HAS_3D_EXPLAINER
-    if (view3d)
-        view3d->highlightStates(stateIds);
-#endif
     table->highlightStates(stateIds);
 }
 
@@ -373,8 +430,212 @@ void AutomataLabPage::showAutomatonInViews(const Automaton& automaton)
 {
     view->showAutomaton(automaton);
 #ifdef HAS_3D_EXPLAINER
-    if (view3d)
-        view3d->showAutomaton(automaton);
+    if (view3d && stepPanel->stepCount() == 0)
+        view3d->controller()->showAutomaton(automaton);
+#endif
+}
+
+bool AutomataLabPage::threeDShown() const
+{
+    return view3d && drawingStack && drawingStack->currentIndex() == 1;
+}
+
+// The input of the stage's algorithm: the NFA for the subset construction, the DFA for Moore.
+const Automaton& AutomataLabPage::stageInput(int stage) const
+{
+    static const Automaton none;
+    if (stage == DfaStage)
+        return results[NfaStage].automaton;
+    if (stage == MinimalStage)
+        return results[DfaStage].automaton;
+    return none;
+}
+
+// The facts "Ask why" may use: what the algorithm recorded for this step, nothing else.
+QString AutomataLabPage::stepFacts(int index) const
+{
+    const std::vector<AlgorithmStep>& steps = results[currentStage].steps;
+    if (index < 0 || index >= int(steps.size()))
+        return QString();
+    static const char* const algorithms[] = {"Thompson's construction (regular expression to ε-NFA)",
+                                             "subset construction (ε-NFA to DFA)",
+                                             "Moore's minimisation (DFA to minimal DFA)"};
+    return tr("Regular expression: %1\nAlgorithm: %2\nStep %3 of %4: %5\nRecorded explanation: %6")
+        .arg(builtRegex, QString::fromLatin1(algorithms[currentStage]))
+        .arg(index + 1)
+        .arg(steps.size())
+        .arg(QString::fromStdString(steps[index].title), QString::fromStdString(steps[index].explanation));
+}
+
+// Play / test word in 3D: the explainer paces the steps and moves (animation + voice), the
+// 3D view takes the table's room and the camera follows the action.
+void AutomataLabPage::connectExplainer()
+{
+#ifdef HAS_3D_EXPLAINER
+    if (!view3d)
+        return;
+    ExplainerController* controller = view3d->controller();
+    connect(stepPanel, &StepPanel::playingChanged, this, &AutomataLabPage::playbackChanged);
+    connect(controller, &ExplainerController::beatFinished, this, &AutomataLabPage::beatFinished);
+
+    connect(simulationPanel, &SimulationPanel::replayPrepared, this,
+            [this, controller](const QString& word, const std::vector<SimulationPanel::Move>& path,
+                               const SimulationResult& result) {
+                const bool inThreeD = threeDShown();
+                ++advanceSerial;
+                simulationPanel->setManualPacing(inThreeD);
+                traceRunning = inThreeD;
+                if (!inThreeD)
+                    return;
+                std::vector<TraceMove> moves;
+                for (const SimulationPanel::Move& move : path)
+                    moves.push_back({move.from, move.symbol.toStdString(), move.to});
+                setFocusMode(true);
+                controller->startTrace(results[currentStage].automaton, word, moves, result);
+            });
+    connect(simulationPanel, &SimulationPanel::positionReached, this, [this, controller](int shown) {
+        if (traceRunning)
+            controller->traceReached(shown);
+    });
+    connect(controller, &ExplainerController::traceFinished, this, [this, controller] {
+        endTrace();
+        if (explainerPanel)
+            explainerPanel->setContext(tr("Test word run. %1").arg(controller->subtitle()), controller->subtitle());
+    });
+    if (explainerPanel) {
+        stepPanel->setSpeed(explainerPanel->speed());
+        connect(explainerPanel, &ExplainerPanel::speedChanged, stepPanel, &StepPanel::setSpeed);
+        connect(explainerPanel, &ExplainerPanel::cinematicRequested, this, [this] { setCinematic(true); });
+    }
+    connect(view3d, &Explainer3DView::escapePressed, this, [this] { setCinematic(false); });
+
+    // Cinematic mode keys, active only while it is on (Space would otherwise type in fields).
+    const auto key = [this](QKeySequence sequence, std::function<void()> action) {
+        auto* shortcut = new QShortcut(sequence, this);
+        shortcut->setContext(Qt::WindowShortcut);
+        shortcut->setEnabled(false);
+        connect(shortcut, &QShortcut::activated, this, action);
+        cinematicKeys << shortcut;
+    };
+    key(Qt::Key_Escape, [this] { setCinematic(false); });
+    key(Qt::Key_Space, [this] { stepPanel->togglePlaying(); });
+    key(Qt::Key_Right, [this] {
+        stepPanel->stopPlaying();
+        stepPanel->showStep(stepPanel->currentStep() + 1);
+    });
+    key(Qt::Key_Left, [this] {
+        stepPanel->stopPlaying();
+        stepPanel->showStep(stepPanel->currentStep() - 1);
+    });
+#endif
+}
+
+void AutomataLabPage::playbackChanged(bool playing)
+{
+#ifdef HAS_3D_EXPLAINER
+    if (!view3d)
+        return;
+    ++advanceSerial;
+    if (playing) {
+        // Pressing Play shows the cinematic 3D explainer instead of the flat drawing.
+        traceRunning = false;
+        simulationPanel->stop();
+        setThreeD(true);
+    }
+    stepPanel->setExternalPacing(playing);
+    view3d->controller()->setPlaying(playing);
+    setFocusMode(playing);
+    if (!playing)
+        view3d->controller()->stopNarration();
+#else
+    Q_UNUSED(playing);
+#endif
+}
+
+// The current step / move is over (animation and narration): move on.
+void AutomataLabPage::beatFinished()
+{
+#ifdef HAS_3D_EXPLAINER
+    const double speed = explainerPanel ? explainerPanel->speed() : 1.0;
+    const int serial = advanceSerial;   // a pause, a new run or a new stage cancels this advance
+    if (traceRunning) {
+        QTimer::singleShot(int(150 / speed), simulationPanel, [this, serial] {
+            if (traceRunning && serial == advanceSerial)
+                simulationPanel->advance();
+        });
+    } else if (stepPanel->isPlaying()) {
+        QTimer::singleShot(int(450 / speed), stepPanel, [this, serial] {
+            if (serial == advanceSerial)
+                stepPanel->continuePlaying();
+        });
+    }
+#endif
+}
+
+void AutomataLabPage::endTrace()
+{
+    ++advanceSerial;
+    if (!traceRunning)
+        return;
+    traceRunning = false;
+    simulationPanel->setManualPacing(false);
+    setFocusMode(stepPanel->isPlaying());
+}
+
+void AutomataLabPage::setFocusMode(bool on)
+{
+    // The table makes room for the 3D view while it plays; it comes back afterwards.
+    table->setVisible(!cinematic && (!on || !threeDShown()));
+}
+
+// Cinematic mode (for presenting): the window goes full screen and everything but the 3D view
+// is hidden — header, input, stage row, table, side panels and the main window's tabs. The
+// 3D view itself never moves to another window (Qt 6.8's QQuickWidget does not survive that).
+void AutomataLabPage::setCinematic(bool on)
+{
+#ifdef HAS_3D_EXPLAINER
+    if (!view3d || on == cinematic)
+        return;
+    cinematic = on;
+    QWidget* window = this->window();
+    if (on) {
+        setThreeD(true);
+        hiddenForCinematic.clear();
+        // Every visible widget of this page that does not contain the 3D view, and the
+        // table / other widgets inside the drawing area.
+        for (QWidget* child : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+            if (child->isVisible() && !child->isAncestorOf(view3d))
+                hiddenForCinematic << child;
+        }
+        if (table->isVisible())
+            hiddenForCinematic << table;
+        // The tab bar of the main window (Compiler | Automata Lab), and anything else around us.
+        for (QWidget* w = parentWidget(); w && w != window; w = w->parentWidget()) {
+            for (QWidget* sibling : w->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+                if (sibling->isVisible() && sibling != this && !sibling->isAncestorOf(this))
+                    hiddenForCinematic << sibling;
+            }
+        }
+        for (const QPointer<QWidget>& w : hiddenForCinematic)
+            w->hide();
+        layout()->setContentsMargins(0, 0, 0, 0);
+        windowStateBeforeCinematic = window->windowState();
+        window->showFullScreen();
+        view3d->setFocus();
+    } else {
+        for (const QPointer<QWidget>& w : hiddenForCinematic) {
+            if (w)
+                w->show();
+        }
+        hiddenForCinematic.clear();
+        layout()->setContentsMargins(20, 16, 20, 16);
+        window->setWindowState(windowStateBeforeCinematic);
+        setFocusMode(stepPanel->isPlaying());
+    }
+    for (QShortcut* shortcut : cinematicKeys)
+        shortcut->setEnabled(on);
+#else
+    Q_UNUSED(on);
 #endif
 }
 

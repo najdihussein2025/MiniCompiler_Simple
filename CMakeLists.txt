@@ -95,10 +95,15 @@ if(Qt6_FOUND)
             ${CMAKE_SOURCE_DIR}/src/explainer/*.h)
         file(GLOB EXPLAINER_QML RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
             ${CMAKE_SOURCE_DIR}/src/explainer/qml/*.qml)
-        foreach(qml_file ${EXPLAINER_QML})
+        # Shaders of the custom arrow material, served next to the QML files.
+        file(GLOB EXPLAINER_SHADERS RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+            ${CMAKE_SOURCE_DIR}/src/explainer/qml/*.vert
+            ${CMAKE_SOURCE_DIR}/src/explainer/qml/*.frag)
+        foreach(qml_file ${EXPLAINER_QML} ${EXPLAINER_SHADERS})
             get_filename_component(qml_name ${qml_file} NAME)
             set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
         endforeach()
+        set_source_files_properties(src/explainer/qml/Colors.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
         target_sources(CompilerStudio PRIVATE ${EXPLAINER_SOURCES})
         # The generated QML type registration includes the headers by bare name.
         target_include_directories(CompilerStudio PRIVATE ${CMAKE_SOURCE_DIR}/src/explainer)
@@ -106,10 +111,14 @@ if(Qt6_FOUND)
         qt_add_qml_module(CompilerStudio
             URI MiniCompiler.Explainer
             VERSION 1.0
-            QML_FILES ${EXPLAINER_QML})
+            QML_FILES ${EXPLAINER_QML}
+            RESOURCES ${EXPLAINER_SHADERS})
         target_compile_definitions(CompilerStudio PRIVATE HAS_3D_EXPLAINER)
+        # Network: the optional "Ask why" box (local Ollama). Multimedia: plays the WAV files of
+        # the optional Piper voice (QtTextToSpeech already needs Multimedia).
+        find_package(Qt6 COMPONENTS Network Multimedia REQUIRED)
         target_link_libraries(CompilerStudio PRIVATE
-            Qt6::Quick Qt6::QuickWidgets Qt6::Quick3D Qt6::TextToSpeech)
+            Qt6::Quick Qt6::QuickWidgets Qt6::Quick3D Qt6::TextToSpeech Qt6::Network Qt6::Multimedia)
     else()
         message(STATUS "3D explainer: OFF (the Automata Lab uses its 2D view)")
     endif()

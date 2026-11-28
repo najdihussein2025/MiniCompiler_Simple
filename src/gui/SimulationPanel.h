@@ -1,6 +1,8 @@
 // SimulationPanel.h
 // "TEST A WORD" card of the Automata Lab: finds ONE path of the automaton through the word
 // (an accepting one if it exists) and replays it live, one arrow at a time, ε-arrows included.
+// With manual pacing (the 3D explainer animates and narrates each move), the replay does not
+// use its timer: the page calls advance() when the current move is over.
 #pragma once
 
 #include "../core/automata/Automaton.h"
@@ -19,26 +21,33 @@ class QTimer;
 class SimulationPanel : public QFrame {
     Q_OBJECT
 public:
-    explicit SimulationPanel(QWidget* parent = nullptr);
-
-    void setAutomaton(const Automaton& automaton);   // also forgets the last result
-    void runWord(const QString& word);               // fills the box and starts the replay
-    void stop();                                     // stops a replay that is running
-    void clearResult();
-
-signals:
-    void runStarted();   // before the run: the page shows the finished automaton
-    // One replay step: the state the path is in now, and the arrow (from, to) just taken.
-    void stepReached(const std::set<int>& stateIds, const std::vector<std::pair<int, int>>& moves);
-
-private:
-    // One arrow of the path: from --symbol--> to (symbol is ε or one character of the word).
+    // One arrow of the replayed path: from --symbol--> to (symbol is ε or one character).
     struct Move {
         int from = 0;
         QString symbol;
         int to = 0;
     };
 
+    explicit SimulationPanel(QWidget* parent = nullptr);
+
+    void setAutomaton(const Automaton& automaton);   // also forgets the last result
+    void runWord(const QString& word);               // fills the box and starts the replay
+    void stop();                                     // stops a replay that is running
+    void clearResult();
+    void setManualPacing(bool on);
+    void advance();                                  // manual pacing: take the next arrow
+
+signals:
+    void runStarted();   // before the run: the page shows the finished automaton
+    // One replay step: the state the path is in now, and the arrow (from, to) just taken.
+    void stepReached(const std::set<int>& stateIds, const std::vector<std::pair<int, int>>& moves);
+    // A run starts: the word, the whole path that will be replayed, and the verdict.
+    void replayPrepared(const QString& word, const std::vector<SimulationPanel::Move>& path,
+                        const SimulationResult& result);
+    // The replay has taken `shown` arrows of the path (0 = at the start).
+    void positionReached(int shown);
+
+private:
     void run();
     void findPath();
     void showPosition();
@@ -59,4 +68,5 @@ private:
     QScrollArea* pathScroll;       // a long word scrolls here instead of stretching the page
     QLabel* verdictLabel;
     QTimer* replayTimer;
+    bool manualPacing = false;
 };

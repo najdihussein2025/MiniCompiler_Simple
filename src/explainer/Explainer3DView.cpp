@@ -1,23 +1,26 @@
 // Explainer3DView.cpp
 #include "Explainer3DView.h"
 
-#include "SceneModel.h"
+#include "ExplainerController.h"
 
+#include <QKeyEvent>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
 #include <QStringList>
 
-Explainer3DView::Explainer3DView(QWidget* parent) : QQuickWidget(parent), model(new SceneModel(this))
+Explainer3DView::Explainer3DView(QWidget* parent)
+    : QQuickWidget(parent), control(new ExplainerController(this))
 {
     setResizeMode(QQuickWidget::SizeRootObjectToView);
     setClearColor(Qt::black);
     setMinimumSize(320, 240);
+    setFocusPolicy(Qt::StrongFocus);
     // Qt 6.8's QQuickWidget cannot load from a module with initial properties by itself, so
     // the root item is created here and handed over (the widget then owns both).
     auto* component = new QQmlComponent(engine(), "MiniCompiler.Explainer", "Scene", this);
     QObject* root = component->isReady()
-        ? component->createWithInitialProperties({{"sceneModel", QVariant::fromValue(model)}})
+        ? component->createWithInitialProperties({{"controller", QVariant::fromValue(control)}})
         : nullptr;
     auto* item = qobject_cast<QQuickItem*>(root);
     if (item)
@@ -35,28 +38,17 @@ Explainer3DView::Explainer3DView(QWidget* parent) : QQuickWidget(parent), model(
     }
 }
 
-void Explainer3DView::showAutomaton(const Automaton& automaton)
-{
-    model->showAutomaton(automaton);
-}
-
-void Explainer3DView::highlightStates(const std::set<int>& stateIds)
-{
-    model->highlightStates(stateIds);
-}
-
-void Explainer3DView::clear()
-{
-    model->showMessage(QString());
-}
-
-void Explainer3DView::showMessage(const QString& text)
-{
-    model->showMessage(text);
-}
-
 void Explainer3DView::setIdleDrift(bool enabled)
 {
     if (rootObject())
         rootObject()->setProperty("idleDrift", enabled);
+}
+
+void Explainer3DView::keyPressEvent(QKeyEvent* event)
+{
+    if (event->key() == Qt::Key_Escape) {
+        emit escapePressed();
+        return;
+    }
+    QQuickWidget::keyPressEvent(event);
 }
