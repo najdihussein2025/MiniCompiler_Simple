@@ -88,8 +88,11 @@ The **NARRATION** card in the side column has:
 
 ### Cinematic mode
 
-The **Cinematic mode** button moves the 3D view into a frameless full-screen window. Keys:
-**Esc** exits, **Space** plays / pauses, **←** / **→** go to the previous / next step.
+The **Cinematic mode** button puts the window in full screen and hides everything except the
+3D view and its subtitle: the header, the regex input, the stage row, the table, the side panels
+and the main window's tabs. Keys: **Esc** exits (everything comes back), **Space** plays /
+pauses, **←** / **→** go to the previous / next step. (The 3D view stays in the main window: in
+Qt 6.8, moving a QQuickWidget to another top-level window made the app hang.)
 
 ### Ask why (optional, needs Ollama)
 
