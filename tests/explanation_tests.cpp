@@ -126,13 +126,13 @@ void testABB()
     for (const AlgorithmStep& step : s.dfa.steps) {
         const std::string sentence = ExplanationBuilder::forStep(step, s.nfa.automaton);
         if (step.detail.kind == StepKind::SubsetStart)
-            check(sentence == "The start state D0 is the ε-closure of q6: {q0, q2, q4, q6, q7, q8}.",
+            check(sentence == "The start state D0 is the ε-closure of q0: {q0, q1, q2, q3, q4, q5}.",
                   "subset start step", sentence);
         if (step.detail.kind == StepKind::SubsetMove && step.detail.fromState == 0 &&
             step.detail.symbol == "b") {
             sawClosure = true;
-            check(sentence == "From {q0, q2, q4, q6, q7, q8} reading 'b' we reach q3. The ε-closure adds "
-                              "q0, q2, q4, q5, q7 and q8, giving {q0, q2, q3, q4, q5, q7, q8}, a new state D2.",
+            check(sentence == "From {q0, q1, q2, q3, q4, q5} reading 'b' we reach q7. The ε-closure adds "
+                              "q1, q2, q3, q4, q5 and q9, giving {q1, q2, q3, q4, q5, q7, q9}, a new state D2.",
                   "subset step D0 on 'b'", sentence);
         }
         if (step.detail.kind == StepKind::SubsetMove && !step.detail.createdState)
@@ -203,11 +203,37 @@ void testABCD()
     check(contains(merge, "behave the same on every input, so Moore merges them."), "a(b|c)*d merge", merge);
 }
 
+// The NFA always starts at q0 (states numbered breadth-first from the start), every state is
+// named after its id, the steps use the same names, and the DFA and minimal DFA are unchanged.
+void testStartIsQ0()
+{
+    const char* const regexes[] = {"(a|b)*abb", "a*b+", "(ab|c)*", "a(b|c)*d"};
+    for (const char* regex : regexes) {
+        const Stages s = build(regex);
+        const Automaton& nfa = s.nfa.automaton;
+        check(nfa.startState == 0 && nfa.states[0].label == "q0", std::string(regex) + ": the NFA starts at q0");
+        bool named = true;
+        for (const State& state : nfa.states)
+            named = named && state.label == "q" + std::to_string(state.id);
+        check(named, std::string(regex) + ": every NFA state is named after its id");
+        const AlgorithmStep& last = s.nfa.steps.back();
+        check(last.detail.fragmentStart == 0 && last.snapshot.startState == 0,
+              std::string(regex) + ": the result step shows the start as q0");
+        check(ExplanationBuilder::forStep(last).find("starts at q0") != std::string::npos,
+              std::string(regex) + ": the result sentence says it starts at q0", ExplanationBuilder::forStep(last));
+    }
+    const Stages abb = build("(a|b)*abb");
+    check(abb.nfa.automaton.states.size() == 14 && abb.dfa.automaton.states.size() == 5 &&
+              abb.minimal.automaton.states.size() == 4,
+          "(a|b)*abb still gives 14 -> 5 -> 4 states");
+}
+
 }   // namespace
 
 int runExplanationTests()
 {
     failures = 0;
+    testStartIsQ0();
     testABB();
     testAStarBPlus();
     testABorCStar();

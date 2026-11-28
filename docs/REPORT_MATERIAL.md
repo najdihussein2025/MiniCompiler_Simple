@@ -168,8 +168,8 @@ off when the Qt modules are missing; the Lab then keeps its 2D view.
 The sentences are written by `ExplanationBuilder`, a pure C++ class in the core library, from
 fixed templates filled only with the facts in the step records and the simulation result. It
 never guesses and never reads the old explanation text back, so the same input always gives the
-same sentence. For example, for `(a|b)*abb`: "From {q0, q2, q4, q6, q7, q8} reading 'b' we
-reach q3. The ε-closure adds q0, q2, q4, q5, q7 and q8, giving {q0, q2, q3, q4, q5, q7, q8}, a
+same sentence. For example, for `(a|b)*abb`: "From {q0, q1, q2, q3, q4, q5} reading 'b' we
+reach q7. The ε-closure adds q1, q2, q3, q4, q5 and q9, giving {q1, q2, q3, q4, q5, q7, q9}, a
 new state D2." and "After 'aa' we are in D1. D1 has no transition on 'c', so the automaton gets
 stuck. 'c' isn't in the alphabet {a, b}." The sentence is shown as a subtitle and in the
 Algorithm Steps panel, and read aloud by the offline Windows voices (QTextToSpeech, SAPI).

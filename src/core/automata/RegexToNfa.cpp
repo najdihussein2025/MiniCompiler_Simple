@@ -3,6 +3,8 @@
 // with a stack of small NFAs, one per sub-expression, joined by ε-moves.
 #include "RegexToNfa.h"
 
+#include <algorithm>
+
 #include <cctype>
 #include <vector>
 
@@ -208,7 +210,11 @@ std::vector<int> joined(const std::vector<int>& a, const std::vector<int>& b)
 // the combined machine.
 class ThompsonBuilder {
 public:
-    explicit ThompsonBuilder(std::vector<AlgorithmStep>& stepLog) : steps(stepLog)
+    // `finalNumber` (optional): the number each state will have in the finished NFA, by order
+    // of creation. With it, states are named by that number from the start ("q0" = start).
+    explicit ThompsonBuilder(std::vector<AlgorithmStep>& stepLog,
+                             const std::vector<int>* finalNumber = nullptr)
+        : steps(stepLog), finalNumber(finalNumber)
     {
         nfa.kind = AutomatonKind::NFA;
     }
@@ -229,7 +235,13 @@ private:
                              std::vector<std::vector<int>> operands,
                              const std::vector<int>& newStates) const;
 
-    int newState() { return nfa.addState("q" + std::to_string(nfa.states.size())); }
+    int newState()
+    {
+        const size_t created = nfa.states.size();
+        const int number = finalNumber && created < finalNumber->size() ? (*finalNumber)[created]
+                                                                        : static_cast<int>(created);
+        return nfa.addState("q" + std::to_string(number));
+    }
     std::string name(int stateId) const { return nfa.states[stateId].label; }
     Fragment pop();
     Automaton snapshot() const;
@@ -244,7 +256,53 @@ private:
     Automaton nfa;
     std::vector<Fragment> stack;
     std::vector<AlgorithmStep>& steps;
+    const std::vector<int>* finalNumber;
 };
+
+// Thompson numbers states in the order it creates them, so the start state of the finished
+// NFA (the start of the outermost machine) would get a high number (q6 for (a|b)*abb). The
+// course draws the start as q0: number the states breadth-first from the start state instead,
+// following the arrows in order. Returns the new number of every state (index = creation order).
+std::vector<int> numberFromStart(const Automaton& nfa)
+{
+    const int count = static_cast<int>(nfa.states.size());
+    std::vector<int> number(count, -1);
+    std::vector<int> queue{nfa.startState};
+    number[nfa.startState] = 0;
+    int next = 1;
+    for (size_t i = 0; i < queue.size(); ++i) {
+        for (const Transition& t : nfa.transitions) {
+            if (t.from == queue[i] && number[t.to] < 0) {
+                number[t.to] = next++;
+                queue.push_back(t.to);
+            }
+        }
+    }
+    for (int& n : number) {
+        if (n < 0)
+            n = next++;   // unreachable (does not happen with Thompson), kept in creation order
+    }
+    return number;
+}
+
+// The same automaton with state ids equal to their numbers (q0 has id 0, and so on), arrows
+// listed by their source state.
+Automaton renumbered(const Automaton& nfa, const std::vector<int>& number)
+{
+    Automaton out = nfa;
+    for (size_t old = 0; old < nfa.states.size(); ++old) {
+        State state = nfa.states[old];
+        state.id = number[old];
+        out.states[number[old]] = state;
+    }
+    out.transitions.clear();
+    for (const Transition& t : nfa.transitions)
+        out.transitions.push_back({number[t.from], t.symbol, number[t.to]});
+    std::stable_sort(out.transitions.begin(), out.transitions.end(),
+                     [](const Transition& a, const Transition& b) { return a.from < b.from; });
+    out.startState = number[nfa.startState];
+    return out;
+}
 
 bool ThompsonBuilder::apply(const std::string& token)
 {
@@ -502,24 +560,48 @@ AlgorithmResult RegexToNfa::build(const std::string& regex)
     if (!result.ok())
         return result;
 
-    ThompsonBuilder builder(result.steps);
-    builder.recordStep("postfix",
-                       "Postfix form: " + postfix + "  ('.' marks concatenation). We read it left to right "
-                       "with a stack of small NFAs: a literal pushes a machine, an operator pops its "
-                       "operands and pushes the combined machine.",
-                       {}, [&] {
-                           StepDetail detail;
-                           detail.postfix = postfix;
-                           return detail;
-                       }());
-
-    for (const std::string& token : splitPostfix(postfix)) {
-        if (!builder.apply(token)) {
-            result.error = "Internal error: malformed postfix expression " + postfix;
-            return result;
+    // Builds the NFA, naming states with `numbering` (none: creation order).
+    const auto construct = [&](std::vector<AlgorithmStep>& steps, const std::vector<int>* numbering,
+                               Automaton& nfa) {
+        ThompsonBuilder builder(steps, numbering);
+        builder.recordStep("postfix",
+                           "Postfix form: " + postfix + "  ('.' marks concatenation). We read it left to "
+                           "right with a stack of small NFAs: a literal pushes a machine, an operator pops "
+                           "its operands and pushes the combined machine.",
+                           {}, [&] {
+                               StepDetail detail;
+                               detail.postfix = postfix;
+                               return detail;
+                           }());
+        for (const std::string& token : splitPostfix(postfix)) {
+            if (!builder.apply(token)) {
+                result.error = "Internal error: malformed postfix expression " + postfix;
+                return false;
+            }
         }
-    }
+        nfa = builder.finish("NFA for " + regex);
+        return true;
+    };
 
-    result.automaton = builder.finish("NFA for " + regex);
+    // First pass: find the final numbering (start state = q0). Second pass: the same
+    // construction, with every state named by its final number from the moment it is created,
+    // so the steps, their explanations and the finished NFA all use the same names.
+    std::vector<AlgorithmStep> firstSteps;
+    Automaton first;
+    if (!construct(firstSteps, nullptr, first))
+        return result;
+    const std::vector<int> number = numberFromStart(first);
+    Automaton built;
+    if (!construct(result.steps, &number, built))
+        return result;
+
+    // The finished NFA gets ids equal to its numbers; so does the "result" step that shows it.
+    result.automaton = renumbered(built, number);
+    AlgorithmStep& last = result.steps.back();
+    last.snapshot = result.automaton;
+    for (int& id : last.highlighted)
+        id = number[id];
+    last.detail.fragmentStart = number[last.detail.fragmentStart];
+    last.detail.fragmentAccept = number[last.detail.fragmentAccept];
     return result;
 }

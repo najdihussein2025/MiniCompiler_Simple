@@ -66,8 +66,8 @@ Each step, each move of a word and the verdict get a sentence, shown as the subt
 bottom of the 3D view and as a line starting with ▸ in the **Algorithm Steps** panel. Examples
 (exact output for `(a|b)*abb`):
 
-> From {q0, q2, q4, q6, q7, q8} reading 'b' we reach q3. The ε-closure adds q0, q2, q4, q5, q7
-> and q8, giving {q0, q2, q3, q4, q5, q7, q8}, a new state D2.
+> From {q0, q1, q2, q3, q4, q5} reading 'b' we reach q7. The ε-closure adds q1, q2, q3, q4, q5
+> and q9, giving {q1, q2, q3, q4, q5, q7, q9}, a new state D2.
 
 > D0 and D2 behave the same on every input, so Moore merges them.
 
