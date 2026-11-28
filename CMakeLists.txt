@@ -100,7 +100,9 @@ if(Qt6_FOUND)
             set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
         endforeach()
         target_sources(CompilerStudio PRIVATE ${EXPLAINER_SOURCES})
-        # Loaded with QQuickWidget::loadFromModule("MiniCompiler.Explainer", "Scene").
+        # The generated QML type registration includes the headers by bare name.
+        target_include_directories(CompilerStudio PRIVATE ${CMAKE_SOURCE_DIR}/src/explainer)
+        # Explainer3DView loads it with QQmlComponent(engine, "MiniCompiler.Explainer", "Scene").
         qt_add_qml_module(CompilerStudio
             URI MiniCompiler.Explainer
             VERSION 1.0

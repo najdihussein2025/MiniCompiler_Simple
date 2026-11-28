@@ -12,6 +12,11 @@
 #include "../core/automata/NfaToDfa.h"
 #include "../core/automata/RegexToNfa.h"
 
+#ifdef HAS_3D_EXPLAINER
+#include "../explainer/Explainer3DView.h"
+#endif
+
+#include <QButtonGroup>
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -19,6 +24,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStyle>
 #include <QTabBar>
 #include <QVBoxLayout>
@@ -68,15 +74,18 @@ AutomataLabPage::AutomataLabPage(Compiler& compilerRef, QWidget* parent)
         stageTabs->addTab(tr(name));
     stageTabs->setDrawBase(false);
     summaryLabel->setProperty("role", "subtitle");
+    QWidget* drawing = createDrawing();
     auto* stageRow = new QHBoxLayout;
     stageRow->addWidget(stageTabs);
     stageRow->addSpacing(16);
     stageRow->addWidget(summaryLabel);
     stageRow->addStretch();
+    if (viewToggle)
+        stageRow->addWidget(viewToggle);
 
     // Left: the drawing above its transition table. Right: steps, test word, save.
     auto* drawingAndTable = new QSplitter(Qt::Vertical);
-    drawingAndTable->addWidget(view);
+    drawingAndTable->addWidget(drawing);
     drawingAndTable->addWidget(table);
     drawingAndTable->setChildrenCollapsible(false);
     drawingAndTable->setSizes({560, 280});
@@ -185,6 +194,55 @@ QWidget* AutomataLabPage::createSideColumn()
     return scroll;
 }
 
+// With the 3D explainer: a stack of the 2D drawing and the 3D scene, and a "2D | 3D" toggle
+// for the stage row. Without it (or when its QML scene cannot load): just the 2D drawing.
+QWidget* AutomataLabPage::createDrawing()
+{
+#ifdef HAS_3D_EXPLAINER
+    auto* explainer = new Explainer3DView;
+    if (!explainer->isReady()) {
+        delete explainer;   // the reason was printed by Explainer3DView
+        return view;
+    }
+    view3d = explainer;
+    drawingStack = new QStackedWidget;
+    drawingStack->addWidget(view);
+    drawingStack->addWidget(view3d);
+
+    viewButtons = new QButtonGroup(this);
+    viewButtons->setExclusive(true);
+    viewToggle = new QWidget;
+    auto* row = new QHBoxLayout(viewToggle);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(4);
+    const char* const names[] = {"2D", "3D"};
+    const char* const tips[] = {"Flat drawing of the automaton",
+                                "3D scene: drag to orbit, wheel to zoom, double-click to reset"};
+    for (int id = 0; id < 2; ++id) {
+        auto* button = new QPushButton(tr(names[id]));
+        button->setCheckable(true);
+        button->setProperty("flat", true);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(tr(tips[id]));
+        viewButtons->addButton(button, id);
+        row->addWidget(button);
+    }
+    connect(viewButtons, &QButtonGroup::idClicked, this, [this](int id) { setThreeD(id == 1); });
+    setThreeD(true);
+    return drawingStack;
+#else
+    return view;
+#endif
+}
+
+void AutomataLabPage::setThreeD(bool on)
+{
+    if (!drawingStack)
+        return;
+    drawingStack->setCurrentIndex(on ? 1 : 0);
+    viewButtons->button(on ? 1 : 0)->setChecked(true);
+}
+
 bool AutomataLabPage::buildRegex(const QString& regex)
 {
     regexEdit->setText(regex);
@@ -236,6 +294,10 @@ void AutomataLabPage::clearResults(const QString& error)
     regexError->setText(error);
     regexError->setVisible(!error.isEmpty());
     view->clear();
+#ifdef HAS_3D_EXPLAINER
+    if (view3d)
+        view3d->clear();
+#endif
     table->clearTable();
     stepPanel->clearSteps();
     simulationPanel->setAutomaton(Automaton());
@@ -270,7 +332,7 @@ void AutomataLabPage::showStep(int index)
     const bool isLast = index == int(steps.size()) - 1;
     const Automaton& shown = isLast ? results[currentStage].automaton : step.snapshot;
 
-    view->showAutomaton(shown);
+    showAutomatonInViews(shown);
     // Moore's rounds colour the DFA states by group.
     if (!isLast && step.groupOf.size() == shown.states.size())
         view->setGroups(step.groupOf);
@@ -290,7 +352,7 @@ void AutomataLabPage::showFinishedAutomaton()
     stepPanel->stopPlaying();
     const int last = stepPanel->stepCount() - 1;
     if (last < 0) {
-        view->showAutomaton(results[currentStage].automaton);
+        showAutomatonInViews(results[currentStage].automaton);
         table->showAutomaton(results[currentStage].automaton);
     } else if (stepPanel->currentStep() != last) {
         stepPanel->showStep(last);
@@ -300,7 +362,20 @@ void AutomataLabPage::showFinishedAutomaton()
 void AutomataLabPage::highlight(const std::set<int>& stateIds)
 {
     view->highlightStates(stateIds);
+#ifdef HAS_3D_EXPLAINER
+    if (view3d)
+        view3d->highlightStates(stateIds);
+#endif
     table->highlightStates(stateIds);
+}
+
+void AutomataLabPage::showAutomatonInViews(const Automaton& automaton)
+{
+    view->showAutomaton(automaton);
+#ifdef HAS_3D_EXPLAINER
+    if (view3d)
+        view3d->showAutomaton(automaton);
+#endif
 }
 
 // Inserts the DFA of the selected stage (the subset DFA when the NFA stage is selected) into

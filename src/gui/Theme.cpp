@@ -60,6 +60,7 @@ QPushButton[flat="true"] { background: @surface; color: @textPrimary;
                            border: 1px solid @borderStrong; font-weight: normal; }
 QPushButton[flat="true"]:hover { border-color: @accent; color: @accent; }
 QPushButton[flat="true"]:disabled { color: @textMuted; border-color: @border; }
+QPushButton[flat="true"]:checked { background: @accent; color: white; border-color: @accent; }
 
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 4px; }
 QToolButton:hover { background: @accentFaint; border-color: @accentSoft; }
