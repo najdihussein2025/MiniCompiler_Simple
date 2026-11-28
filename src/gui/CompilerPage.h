@@ -4,9 +4,15 @@
 // source language (lexical analysis), the derivation (parse) tree (syntax analysis),
 // the symbol table and diagnostics (semantics), and finally the program in the target language,
 // shown next to the source (brief 4.5: display all results).
+//
+// The Run tab goes one step further than translating: it compiles and runs the source program
+// and the translated one with the real toolchains (g++, javac/java, dotnet, python), shows both
+// outputs side by side, and compares what they print (see src/runner/CodeRunner.h).
 #pragma once
 
 #include "../core/Compiler.h"
+#include "../runner/CodeRunner.h"
+#include "../runner/Toolchain.h"
 
 #include <QStringList>
 #include <QWidget>
@@ -16,7 +22,9 @@ class CodeEditor;
 class ParseTreeView;
 class QComboBox;
 class QLabel;
+class QPlainTextEdit;
 class QPushButton;
+class RunSidePanel;
 class QTabWidget;
 class QTableWidget;
 
@@ -25,7 +33,7 @@ class CompilerPage : public QWidget {
 public:
     // The inner tabs on the right, in display order.
     enum ResultTab { TokensTab, LexerTab, ParseTreeTab, SymbolsTab, DiagnosticsTab, OutputTab,
-                     ResultTabCount };
+                     RunTab, ResultTabCount };
 
     explicit CompilerPage(Compiler& compiler, QWidget* parent = nullptr);
 
@@ -43,6 +51,12 @@ public slots:
     // Re-reads the store into the "Lexer" choice (after an automaton was added or deleted).
     void refreshLexerChoices();
 
+    // The Run feature: run the editor's program, the translated one, or both and compare.
+    void runSource();
+    void runOutput();
+    void runBothAndCompare();
+    void stopRun();
+
 private:
     QWidget* createEditorPanel();
     QWidget* createToolbar();
@@ -54,6 +68,9 @@ private:
     QWidget* createSymbolsTab();
     QWidget* createDiagnosticsTab();
     QWidget* createOutputTab();
+    QWidget* createRunTab();
+    QWidget* createInputPanel();
+    QWidget* createToolchainStatus();
 
     void fillLanguageChoices();
     void onSourceLanguageChanged();
@@ -78,6 +95,24 @@ private:
     void showTokenInLexerDfa(int row);
     void selectTokenInEditor(int row);
     void jumpToDiagnostic(int row);
+
+    // Running programs (Run tab).
+    enum class RunJob { None, Source, Output, Both };
+    enum class RunState { None, Busy, Passed, Failed };   // the "Run" dot of the pipeline
+    void startToolchainDetection();
+    void showToolchainStatus();
+    void openRunSettings();
+    bool translationIsFresh() const;   // a successful translation of exactly what is shown
+    void updateRunControls();
+    void startJob(RunJob job);
+    void runSide(bool translated);
+    void onRunProgress(const QString& message);
+    void onRunFinished(const RunResult& run);
+    void finishJob(bool stopped);
+    void showComparison();
+    void clearComparison();
+    void jumpToRunLine(bool translated, int line, int column);
+    RunSidePanel* sidePanel(bool translated) const;
 
     Compiler& compiler;
     CompileResult result;
@@ -104,4 +139,35 @@ private:
     QLabel* diagnosticSummary = nullptr;
     QTableWidget* diagnosticTable = nullptr;
     CodeEditor* outputView = nullptr;
+
+    // Run feature.
+    CodeRunner* runner = nullptr;
+    Toolchain toolchain;               // detected == false while the detection runs
+    ToolOverrides runSettings;         // paths and timeout from Settings (QSettings)
+    int detectionGeneration = 0;       // a newer detection makes an older result obsolete
+    RunJob job = RunJob::None;
+    bool runningTranslated = false;    // which side the runner is busy with
+    RunState runState = RunState::None;
+    RunResult sourceRun;
+    RunResult translatedRun;
+    bool hasSourceRun = false;
+    bool hasTranslatedRun = false;
+    // The last successful translation: what Run Output runs, and what it was made from.
+    QString translatedFromText;
+    Language translatedFrom = Language::Cpp;
+    Language translatedTo = Language::Java;
+    QString translatedCode;
+    bool hasTranslation = false;
+
+    QPushButton* clearButton = nullptr;
+    QPushButton* runSourceButton = nullptr;
+    QPushButton* runBothButton = nullptr;
+    QPushButton* stopButton = nullptr;
+    QPushButton* runOutputButton = nullptr;
+    QList<QLabel*> toolchainLabels;    // one per language, in allLanguages() order
+    QPlainTextEdit* inputEdit = nullptr;
+    RunSidePanel* sourcePanel = nullptr;
+    RunSidePanel* translatedPanel = nullptr;
+    QLabel* compareBanner = nullptr;
+    QTableWidget* diffTable = nullptr;
 };

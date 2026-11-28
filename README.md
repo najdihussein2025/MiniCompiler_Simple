@@ -40,6 +40,66 @@ the Compiler page's Lexer list can use it. Code:
 `src/core/automata/RegexToNfa.cpp`, `NfaToDfa.cpp`, `DfaMinimizer.cpp`;
 `src/gui/AutomataLabPage.cpp` (+ `StepPanel`, `SimulationPanel`, `TransitionTable`).
 
+### Extra: running and comparing the programs
+
+The translation can be checked by really running it. The **Compiler** page compiles and runs
+programs with the real toolchains and shows the results in the **Run** tab:
+
+| Button | What it does |
+|---|---|
+| **Run Source** (next to Translate) | compiles and runs the program in the editor, in the **From** language |
+| **Run Output** (in the *Output* tab) | runs the translated program, in the **To** language. It is enabled only after a successful translation of the current text and languages |
+| **Run Both & Compare** (F6) | translates if needed, runs both programs, and compares what they print |
+| **Stop** | kills the running compiler or program |
+
+- **Program Input (stdin)**, under the editor, is fed to both programs (`cin`, `Scanner`,
+  `Console.ReadLine`, `input()`). The samples that read input fill it in for you.
+- The **Run** tab shows the source run on the left and the translated run on the right: a
+  header (language · exit code · time), stdout, stderr in red, and compiler messages under
+  **Compile error**. Click an error line (or a line of a stack trace) to jump to that line in
+  the editor or in the translated program.
+- After **Run Both & Compare**, a green **Outputs match ✓** or a red **Outputs differ** banner
+  appears. When they differ, a line-by-line table highlights the first differing line. Trailing
+  whitespace and CRLF / LF differences are ignored.
+- The pipeline under the editor gains a fifth step: Lexer › Parser › Semantic › *target* › **Run**.
+- A program is stopped after **10 s** (infinite loops, waiting for input) or after printing
+  about **1 MB**. Both limits are reported in the header.
+
+**Toolchains.** The page checks at startup which ones are installed and shows it next to
+From / To, e.g. `g++ ✓ · Java ✓ · .NET ✗ · Python ✓`. Hover over an entry to see the path and
+version, or what to install. A language without its toolchain cannot be run.
+
+| Language | Needs | Notes |
+|---|---|---|
+| C++ | `g++` with C++17 | the MinGW that `setup.ps1` installs with Qt (`C:\Qt\Tools\mingw…\bin`) is found even when it is not on the PATH |
+| Java | JDK 17 or newer (`javac` + `java`) | |
+| C# | .NET SDK 6 or newer (`dotnet`) | the SDK, not just the runtime. The first C# run creates and restores a small project in `%TEMP%\CompilerStudio\dotnet` ("Preparing .NET (first run only)…", 10–20 s). Later runs reuse it |
+| Python | Python 3 (`python`, or `py -3`) | the Microsoft Store stub is ignored |
+
+**Settings…** (next to the toolchain status) lets you set the path of each tool by hand, and
+the timeout. The values are saved with QSettings and also used by `minicc`.
+
+Code: `src/runner/` (`CodeRunner` runs a program with QProcess, asynchronously. `Toolchain` finds
+the tools. `OutputCompare` holds the comparison and the error-line parsing). The GUI side is
+`src/gui/RunPanel.*`, `RunSettingsDialog.*` and the Run part of `CompilerPage.cpp`.
+
+### Command line: minicc
+
+```
+minicc --translate <file> [--from X] --to Y                        print the translation
+minicc --run <file> [--lang X] [--stdin FILE] [--timeout S]        compile and run a program
+minicc --translate-run <file> [--from X] --to Y [--stdin FILE]     run both and compare
+```
+
+`X` and `Y` are `cpp`, `java`, `cs` or `py`. `--from` and `--lang` default to the file's
+extension. Without `--stdin`, a `<name>.stdin` file next to the program is used when there is
+one. `--translate-run` exits with 0 when the outputs match, 1 when they differ, 2 on a usage or
+translation error, and 3 when a program could not be compiled or run. Example:
+
+```
+build\minicc.exe --translate-run tests\samples\01_hello.cpp --to java
+```
+
 The written descriptions of the automata and grammars are in `docs/lexer_dfas/` and
 `docs/grammars/`. The test programs are in `tests/samples/` (valid ones, and `e…` ones that
 each show one error).
@@ -49,7 +109,14 @@ each show one error).
 1. First time only: `powershell -ExecutionPolicy Bypass -File .\setup.ps1`
    (finds or installs Qt 6, MinGW, CMake and Ninja).
 2. Build and open the app: `.\run.ps1` (or **Ctrl+Shift+B** in VS Code).
-3. Run the tests: `.\run.ps1 -Tests`
+3. Run the tests: `.\run.ps1 -Tests` (`core_tests`, then `runner_tests`, which compiles and
+   runs real programs and skips any language whose toolchain is missing).
+4. Run every example in all 12 directions and compare the outputs:
+   `powershell -ExecutionPolicy Bypass -File .\tools\translate_run_all.ps1`. This takes about
+   6 minutes. See `docs/TESTING.md`.
+
+To run the translated programs, install the toolchains listed under *running and comparing
+the programs* above. The translator itself does not need them.
 
 With Qt Creator: open `CMakeLists.txt`, pick the *Desktop Qt 6 MinGW 64-bit* kit, run
 `CompilerStudio`.
@@ -64,9 +131,12 @@ src/core/parser/     the four grammars, the recursive-descent parsers, parse tre
 src/core/semantic/   symbol table and semantic analysis
 src/core/codegen/    one generator per target language
 src/core/Compiler.*  runs the stages one after the other
+src/runner/          compiling and running programs with g++, javac/java, dotnet, python (Qt Core)
+src/cli/             minicc, the command line
 src/gui/             the Qt application: Compiler and Automata Lab pages
-tests/               unit tests (core_tests) and sample programs
-docs/                the lexer DFAs and the grammars, written out
+tests/               unit tests (core_tests), runner tests (tests/runner) and sample programs
+tools/               environment script, translate_run_all.ps1
+docs/                the lexer DFAs and the grammars, TESTING.md, REPORT_MATERIAL.md
 ```
 
 ### Extra: the 3D narrated explainer

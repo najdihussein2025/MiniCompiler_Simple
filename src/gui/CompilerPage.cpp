@@ -4,11 +4,17 @@
 #include "AutomatonView.h"
 #include "CodeEditor.h"
 #include "ParseTreeView.h"
+#include "RunPanel.h"
+#include "RunSettingsDialog.h"
 #include "Theme.h"
+#include "../runner/OutputCompare.h"
 
 #include <QComboBox>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QPlainTextEdit>
+#include <QThread>
 #include <QStandardItemModel>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -22,6 +28,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <memory>
 
 #include "../core/lexer/LexerDfa.h"
 
@@ -66,11 +73,15 @@ QString targetText(Language language)
     return fromStd(targetName(language));
 }
 
-// The four stages under the editor, in the order of the Stage enum (Diagnostic.h); the last one
-// is named after the target language.
+// The stages under the editor: the four compiler stages in the order of the Stage enum
+// (Diagnostic.h), the fourth named after the target language, then Run (both programs really
+// compiled and run, see the Run tab).
+const int COMPILER_STAGES = 4;
+
 QStringList pipelineStageNames(Language target)
 {
-    return {QObject::tr("Lexer"), QObject::tr("Parser"), QObject::tr("Semantic"), targetText(target)};
+    return {QObject::tr("Lexer"), QObject::tr("Parser"), QObject::tr("Semantic"), targetText(target),
+            QObject::tr("Run")};
 }
 
 // One sentence per stage, shown as the tooltip of its dot.
@@ -87,7 +98,10 @@ QStringList pipelineStageHelp(Language source, Language target)
             QObject::tr("Semantic analysis: scopes, types and the rules of %1 (conditions, "
                         "conversions, initialisation).").arg(from),
             QObject::tr("Translation: the %1 generator writes the shared syntax tree as a %1 "
-                        "program with the meaning %2 gives it.").arg(targetText(target), from)};
+                        "program with the meaning %2 gives it.").arg(targetText(target), from),
+            QObject::tr("Run: the programs were compiled and run with the real toolchains. Green "
+                        "when the run succeeded (after Run Both & Compare: when both outputs "
+                        "match), red when a run failed or the outputs differ.")};
 }
 
 // "1 error", "2 errors"
@@ -159,6 +173,13 @@ QTableWidgetItem* makeCodeItem(const QString& text)
     auto* item = makeItem(text);
     item->setFont(Theme::codeFont(10));
     return item;
+}
+
+// The input file of a sample (05_input.cpp → 05_input.stdin), or "" when it has none.
+QString sampleStdinPath(Language language, const QString& sampleName)
+{
+    const QString path = sampleFolder(language) + "/" + QFileInfo(sampleName).completeBaseName() + ".stdin";
+    return QFile::exists(path) ? path : QString();
 }
 
 // Natural order for the sample names: the valid programs (01_, 02_, ...) first, then the error
@@ -268,12 +289,21 @@ CompilerPage::CompilerPage(Compiler& compiler, QWidget* parent)
         auto* shortcut = new QShortcut(key, this);
         connect(shortcut, &QShortcut::activated, this, &CompilerPage::compile);
     }
+    auto* runShortcut = new QShortcut(QKeySequence(Qt::Key_F6), this);
+    connect(runShortcut, &QShortcut::activated, this, &CompilerPage::runBothAndCompare);
+
+    runner = new CodeRunner(this);
+    connect(runner, &CodeRunner::progress, this, &CompilerPage::onRunProgress);
+    connect(runner, &CodeRunner::finished, this, &CompilerPage::onRunFinished);
+    connect(editor, &QPlainTextEdit::textChanged, this, &CompilerPage::updateRunControls);
+    runSettings = loadToolOverrides();
 
     fillLanguageChoices();
     refreshLexerChoices();
     updateCaptions();
     fillSampleList();
     loadSelectedSample();
+    startToolchainDetection();
 }
 
 QWidget* CompilerPage::createEditorPanel()
@@ -285,10 +315,65 @@ QWidget* CompilerPage::createEditorPanel()
 
     editor = new CodeEditor(panel);
 
+    // The program's input under the editor, in a splitter so either can be made bigger.
+    auto* split = new QSplitter(Qt::Vertical, panel);
+    split->addWidget(editor);
+    split->addWidget(createInputPanel());
+    split->setStretchFactor(0, 5);
+    split->setStretchFactor(1, 1);
+    split->setSizes({560, 110});
+    split->setChildrenCollapsible(false);
+
     layout->addWidget(createToolbar());
-    layout->addWidget(editor, 1);
+    layout->addWidget(split, 1);
     layout->addWidget(createStatusRow());
     return panel;
+}
+
+// "Program Input (stdin)": what both runs read from cin, Scanner, Console.ReadLine or input().
+QWidget* CompilerPage::createInputPanel()
+{
+    auto* box = new QWidget(this);
+    auto* layout = new QVBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    auto* label = new QLabel(tr("Program Input (stdin)"), box);
+    label->setFont(Theme::uiFont(9, QFont::DemiBold));
+    label->setProperty("role", "subtitle");
+    inputEdit = new QPlainTextEdit(box);
+    inputEdit->setFont(Theme::codeFont(10));
+    inputEdit->setMinimumHeight(48);
+    inputEdit->setPlaceholderText(tr("Read by both runs (cin, Scanner, Console.ReadLine, input()). "
+                                     "The samples that read input fill it in."));
+    layout->addWidget(label);
+    layout->addWidget(inputEdit, 1);
+    return box;
+}
+
+// "g++ ✓ · Java ✓ · .NET ✗ · Python ✓" and the Settings button: which languages can be run.
+QWidget* CompilerPage::createToolchainStatus()
+{
+    auto* box = new QWidget(this);
+    auto* layout = new QHBoxLayout(box);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    for (size_t i = 0; i < allLanguages().size(); ++i) {
+        if (i > 0) {
+            auto* dot = new QLabel("·", box);
+            dot->setProperty("role", "status");
+            layout->addWidget(dot);
+        }
+        auto* label = new QLabel(box);
+        label->setTextFormat(Qt::RichText);
+        toolchainLabels << label;
+        layout->addWidget(label);
+    }
+    auto* settings = makeFlatButton(tr("Settings…"), box);
+    settings->setToolTip(tr("Paths of g++, javac, java, dotnet and python, and the run timeout"));
+    connect(settings, &QPushButton::clicked, this, &CompilerPage::openRunSettings);
+    layout->addSpacing(6);
+    layout->addWidget(settings);
+    return box;
 }
 
 // Two rows above the editor: the translation (source → target, and the lexer automaton), then
@@ -326,27 +411,43 @@ QWidget* CompilerPage::createToolbar()
     languageRow->addWidget(new QLabel(tr("To"), bar));
     languageRow->addWidget(targetBox);
     languageRow->addStretch(1);
+    languageRow->addWidget(createToolchainStatus());
 
     sampleBox = new QComboBox(bar);
-    sampleBox->setMinimumWidth(220);
+    sampleBox->setMinimumWidth(170);
     sampleBox->setPlaceholderText(tr("Choose a sample…"));
     sampleBox->setToolTip(tr("Example programs of the source language: the numbered ones "
                              "translate, the e… ones show one error each"));
     connect(sampleBox, &QComboBox::currentIndexChanged, this, &CompilerPage::loadSelectedSample);
 
-    auto* clearButton = makeFlatButton(tr("Clear"), bar);
+    clearButton = makeFlatButton(tr("Clear"), bar);
     auto* compileButton = new QPushButton(tr("Translate"), bar);
     compileButton->setCursor(Qt::PointingHandCursor);
     compileButton->setToolTip(tr("Run every stage and translate  (Ctrl+Enter or F5)"));
     connect(clearButton, &QPushButton::clicked, this, &CompilerPage::clear);
     connect(compileButton, &QPushButton::clicked, this, &CompilerPage::compile);
 
+    runSourceButton = makeFlatButton(tr("Run Source"), bar);
+    connect(runSourceButton, &QPushButton::clicked, this, &CompilerPage::runSource);
+    runBothButton = new QPushButton(tr("Run Both && Compare"), bar);
+    runBothButton->setCursor(Qt::PointingHandCursor);
+    connect(runBothButton, &QPushButton::clicked, this, &CompilerPage::runBothAndCompare);
+    // Shown in place of Clear while a program runs.
+    stopButton = makeFlatButton(tr("Stop"), bar);
+    stopButton->setToolTip(tr("Kill the running compiler or program"));
+    stopButton->setStyleSheet(QString("QPushButton { color: %1; border-color: %1; }").arg(Theme::error.name()));
+    stopButton->hide();
+    connect(stopButton, &QPushButton::clicked, this, &CompilerPage::stopRun);
+
     auto* actionRow = new QHBoxLayout;
     actionRow->setSpacing(8);
     actionRow->addWidget(sampleBox);
     actionRow->addStretch(1);
     actionRow->addWidget(clearButton);
+    actionRow->addWidget(stopButton);
     actionRow->addWidget(compileButton);
+    actionRow->addWidget(runSourceButton);
+    actionRow->addWidget(runBothButton);
 
     rows->addLayout(languageRow);
     rows->addLayout(actionRow);
@@ -387,7 +488,7 @@ QTabWidget* CompilerPage::createResultTabs()
 {
     resultTabs = new QTabWidget(this);
     resultTabs->setUsesScrollButtons(true);
-    // Six tabs share the right half of the window: slightly tighter than the page tabs.
+    // Seven tabs share the right half of the window: slightly tighter than the page tabs.
     resultTabs->setStyleSheet("QTabBar::tab { padding: 8px 11px; }");
 
     resultTabs->addTab(createTokensTab(), tr("Tokens"));
@@ -396,6 +497,7 @@ QTabWidget* CompilerPage::createResultTabs()
     resultTabs->addTab(createSymbolsTab(), tr("Symbol Table"));
     resultTabs->addTab(createDiagnosticsTab(), tr("Diagnostics"));
     resultTabs->addTab(createOutputTab(), tr("Output"));
+    resultTabs->addTab(createRunTab(), tr("Run"));
     return resultTabs;
 }
 
@@ -472,12 +574,67 @@ QWidget* CompilerPage::createOutputTab()
     auto* bar = new QHBoxLayout;
     outputCaption = makeHint(QString(), page);
     bar->addWidget(outputCaption, 1);
+    runOutputButton = new QPushButton(tr("Run Output"), page);
+    runOutputButton->setCursor(Qt::PointingHandCursor);
+    connect(runOutputButton, &QPushButton::clicked, this, &CompilerPage::runOutput);
+    bar->addWidget(runOutputButton, 0, Qt::AlignTop);
 
     outputView = new CodeEditor(page, Language::Java);
     outputView->setReadOnly(true);
 
     layout->addLayout(bar);
     layout->addWidget(outputView, 1);
+    return page;
+}
+
+// Both runs side by side (source left, translated right), the compare banner above them and
+// the line-by-line diff below them when the outputs differ.
+QWidget* CompilerPage::createRunTab()
+{
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setSpacing(10);
+
+    auto* caption = makeHint(tr("The programs compiled and run with the real toolchains. Run Source "
+                                "runs the editor, Run Output the translation, Run Both & Compare "
+                                "(F6) both, then compares what they print. Click an error line to "
+                                "jump to it."), page);
+    compareBanner = new QLabel(page);
+    compareBanner->setWordWrap(true);
+    compareBanner->setTextFormat(Qt::RichText);
+    compareBanner->hide();
+
+    sourcePanel = new RunSidePanel(tr("Source"), page);
+    translatedPanel = new RunSidePanel(tr("Translated"), page);
+    connect(sourcePanel, &RunSidePanel::sourceLineActivated, this,
+            [this](int line, int column) { jumpToRunLine(false, line, column); });
+    connect(translatedPanel, &RunSidePanel::sourceLineActivated, this,
+            [this](int line, int column) { jumpToRunLine(true, line, column); });
+
+    auto* sides = new QSplitter(Qt::Horizontal, page);
+    sides->addWidget(sourcePanel);
+    sides->addWidget(translatedPanel);
+    sides->setChildrenCollapsible(false);
+
+    diffTable = makeTable({tr("Line"), tr("Source output"), tr("Translated output")}, 1, page);
+    diffTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    diffTable->setColumnWidth(0, 52);
+    diffTable->hide();
+
+    auto* split = new QSplitter(Qt::Vertical, page);
+    split->addWidget(sides);
+    split->addWidget(diffTable);
+    split->setStretchFactor(0, 3);
+    split->setStretchFactor(1, 2);
+    split->setChildrenCollapsible(false);
+
+    layout->addWidget(caption);
+    layout->addWidget(compareBanner);
+    layout->addWidget(split, 1);
+
+    sourcePanel->showIdle(tr("Run Source or Run Both & Compare to see the program's output."));
+    translatedPanel->showIdle(tr("Run Output or Run Both & Compare after a translation."));
     return page;
 }
 
@@ -586,6 +743,7 @@ void CompilerPage::updateCaptions()
                                .arg(outputFileName(target), targetText(target), from));
     outputView->setLanguage(target);
     resultTabs->setTabText(OutputTab, tr("%1 Output").arg(targetText(target)));
+    updateRunControls();
 
     const QStringList help = pipelineStageHelp(source, target);
     for (int i = 0; i < pipelineLabels.size(); ++i)
@@ -685,6 +843,13 @@ void CompilerPage::loadSelectedSample()
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return;
     editor->setPlainText(QString::fromUtf8(file.readAll()));
+    // The samples that read input come with a .stdin file: it becomes the program input.
+    QString input;
+    const QString inputPath = sampleStdinPath(sourceLanguage(), sampleBox->currentText());
+    QFile inputFile(inputPath);
+    if (!inputPath.isEmpty() && inputFile.open(QIODevice::ReadOnly | QIODevice::Text))
+        input = QString::fromUtf8(inputFile.readAll());
+    inputEdit->setPlainText(input);
     compile();
 }
 
@@ -697,11 +862,22 @@ void CompilerPage::showResultTab(ResultTab tab)
 // the errors when there are some, the translated program when everything passed.
 void CompilerPage::compile()
 {
-    result = compiler.compile(editor->toPlainText().toStdString(), sourceLanguage(),
-                              targetLanguage(), selectedLexerId());
+    const QString source = editor->toPlainText();
+    result = compiler.compile(source.toStdString(), sourceLanguage(), targetLanguage(), selectedLexerId());
     hasResult = true;
+    hasTranslation = result.success;
+    translatedFromText = source;
+    translatedFrom = sourceLanguage();
+    translatedTo = targetLanguage();
+    translatedCode = result.success ? fromStd(result.generatedCode) : QString();
+    // A new translation: the last run says nothing about it any more.
+    if (job == RunJob::None) {
+        runState = RunState::None;
+        clearComparison();
+    }
     showResult();
     showResultTab(result.success ? OutputTab : DiagnosticsTab);
+    updateRunControls();
 }
 
 void CompilerPage::clear()
@@ -711,8 +887,12 @@ void CompilerPage::clear()
         sampleBox->setCurrentIndex(-1);
     }
     editor->clear();
+    inputEdit->clear();
     result = CompileResult();
     hasResult = false;
+    hasTranslation = false;
+    runState = RunState::None;
+    clearComparison();
     showResult();
     showResultTab(TokensTab);
     editor->setFocus();
@@ -882,17 +1062,24 @@ void CompilerPage::showStatus()
 void CompilerPage::showPipeline()
 {
     const QStringList names = pipelineStageNames(targetLanguage());
-    int failedStage = int(names.size());    // "none failed"
+    int failedStage = COMPILER_STAGES;    // "none failed"
     for (const Diagnostic& diagnostic : result.diagnostics) {
         if (diagnostic.severity == Severity::Error)
             failedStage = std::min(failedStage, int(diagnostic.stage));
     }
     for (int i = 0; i < pipelineLabels.size(); ++i) {
         QColor dot = Theme::textMuted;
-        if (hasResult && i < failedStage)
+        if (i >= COMPILER_STAGES) {
+            // Run: its own state, set by the last run (blue while running).
+            dot = runState == RunState::Busy     ? Theme::accent
+                  : runState == RunState::Passed ? Theme::success
+                  : runState == RunState::Failed ? Theme::error
+                                                 : Theme::textMuted;
+        } else if (hasResult && i < failedStage) {
             dot = Theme::success;
-        else if (hasResult && i == failedStage)
+        } else if (hasResult && i == failedStage) {
             dot = Theme::error;
+        }
         pipelineLabels[i]->setText(QString("<span style='color:%1'>●</span> "
                                            "<span style='color:%2'>%3</span>")
                                        .arg(dot.name(), Theme::textSecondary.name(), names[i]));
@@ -979,4 +1166,349 @@ void CompilerPage::jumpToDiagnostic(int row)
         return;
     const Diagnostic& diagnostic = result.diagnostics[row];
     editor->goToLine(diagnostic.line, diagnostic.column);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Run feature: compile and run the programs with the real toolchains (CodeRunner), show both
+// outputs in the Run tab, compare them.
+
+// Looks for g++, javac/java, dotnet and python on a worker thread (each is started once with
+// --version, which takes about a second), so the window opens at once.
+void CompilerPage::startToolchainDetection()
+{
+    const int generation = ++detectionGeneration;
+    toolchain = Toolchain();
+    showToolchainStatus();
+    updateRunControls();
+
+    const ToolOverrides overrides = runSettings;
+    auto found = std::make_shared<Toolchain>();
+    QThread* thread = QThread::create([overrides, found]() { *found = detectToolchain(overrides); });
+    connect(thread, &QThread::finished, this, [this, found, generation]() {
+        if (generation != detectionGeneration)
+            return;   // Settings changed meanwhile: a newer detection is running
+        toolchain = *found;
+        runner->setToolchain(toolchain);
+        showToolchainStatus();
+        updateRunControls();
+    });
+    connect(thread, &QThread::finished, thread, &QObject::deleteLater);
+    thread->start();
+}
+
+void CompilerPage::showToolchainStatus()
+{
+    const std::vector<Language>& languages = allLanguages();
+    for (int i = 0; i < toolchainLabels.size(); ++i) {
+        const Language language = languages[size_t(i)];
+        QString mark = "…";
+        QColor colour = Theme::textMuted;
+        if (toolchain.detected) {
+            const bool ok = toolchain.available(language);
+            mark = ok ? "✓" : "✗";
+            colour = ok ? Theme::success : Theme::error;
+        }
+        toolchainLabels[i]->setText(QString("<span style='color:%1'>%2</span> "
+                                            "<span style='color:%3'>%4</span>")
+                                        .arg(Theme::textSecondary.name(),
+                                             toolchainLabel(language).toHtmlEscaped(), colour.name(), mark));
+        toolchainLabels[i]->setToolTip(toolchain.describe(language));
+    }
+}
+
+void CompilerPage::openRunSettings()
+{
+    RunSettingsDialog dialog(runSettings, toolchain, this);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    runSettings = dialog.overrides();
+    saveToolOverrides(runSettings);
+    if (job == RunJob::None)
+        startToolchainDetection();
+}
+
+// The translation shown in the Output tab was made from exactly the editor's text and the
+// languages now chosen. Editing the source or changing From / To makes it stale.
+bool CompilerPage::translationIsFresh() const
+{
+    return hasTranslation && translatedFrom == sourceLanguage() && translatedTo == targetLanguage() &&
+           translatedFromText == editor->toPlainText();
+}
+
+void CompilerPage::updateRunControls()
+{
+    if (runSourceButton == nullptr || runOutputButton == nullptr || runBothButton == nullptr)
+        return;   // still building the page
+    const bool busy = job != RunJob::None;
+    const Language source = sourceLanguage();
+    const Language target = targetLanguage();
+    const bool hasCode = !editor->toPlainText().trimmed().isEmpty();
+
+    // Why a language cannot run: still looking, or its toolchain is missing.
+    auto missing = [this](Language language) -> QString {
+        if (!toolchain.detected)
+            return tr("Looking for the compilers…");
+        if (!toolchain.available(language))
+            return tr("%1 cannot be run: %2").arg(targetText(language), installHint(language));
+        return QString();
+    };
+
+    QString why = missing(source);
+    runSourceButton->setEnabled(!busy && hasCode && why.isEmpty());
+    runSourceButton->setToolTip(why.isEmpty() ? tr("Compile and run the %1 program in the editor")
+                                                    .arg(targetText(source))
+                                              : why);
+
+    why = missing(target);
+    const bool fresh = translationIsFresh();
+    runOutputButton->setEnabled(!busy && fresh && why.isEmpty());
+    if (!why.isEmpty())
+        runOutputButton->setToolTip(why);
+    else if (!fresh)
+        runOutputButton->setToolTip(tr("Translate first: Run Output runs the translated program, so "
+                                       "it waits for a successful translation of the current source"));
+    else
+        runOutputButton->setToolTip(tr("Compile and run the translated %1 program").arg(targetText(target)));
+
+    why = missing(source);
+    if (why.isEmpty())
+        why = missing(target);
+    runBothButton->setEnabled(!busy && hasCode && why.isEmpty());
+    runBothButton->setToolTip(why.isEmpty() ? tr("Translate if needed, run the %1 and the %2 program, "
+                                                 "and compare what they print  (F6)")
+                                                  .arg(targetText(source), targetText(target))
+                                            : why);
+
+    clearButton->setVisible(!busy);
+    stopButton->setVisible(busy);
+}
+
+void CompilerPage::runSource()
+{
+    startJob(RunJob::Source);
+}
+
+void CompilerPage::runOutput()
+{
+    if (translationIsFresh())
+        startJob(RunJob::Output);
+}
+
+void CompilerPage::runBothAndCompare()
+{
+    if (job != RunJob::None || !runBothButton->isEnabled())
+        return;
+    if (!translationIsFresh())
+        compile();
+    if (!translationIsFresh()) {
+        statusLabel->setText(tr("✗ Not run — the translation has errors (see Diagnostics)."));
+        setRole(statusLabel, "error");
+        return;
+    }
+    startJob(RunJob::Both);
+}
+
+void CompilerPage::stopRun()
+{
+    runner->stop();
+}
+
+void CompilerPage::startJob(RunJob newJob)
+{
+    if (job != RunJob::None || runner->isRunning())
+        return;
+    job = newJob;
+    clearComparison();
+    runState = RunState::Busy;
+    showPipeline();
+    updateRunControls();
+    showResultTab(RunTab);
+    runSide(newJob == RunJob::Output);
+}
+
+RunSidePanel* CompilerPage::sidePanel(bool translated) const
+{
+    return translated ? translatedPanel : sourcePanel;
+}
+
+void CompilerPage::runSide(bool translated)
+{
+    runningTranslated = translated;
+    RunRequest request;
+    request.language = translated ? translatedTo : sourceLanguage();
+    request.code = translated ? translatedCode : editor->toPlainText();
+    request.stdinText = inputEdit->toPlainText();
+    request.timeoutMs = runSettings.timeoutSeconds * 1000;
+    if (translated)
+        hasTranslatedRun = false;
+    else
+        hasSourceRun = false;
+    sidePanel(translated)->showRunning(request.language, tr("Starting…"));
+    runner->start(request);
+}
+
+void CompilerPage::onRunProgress(const QString& message)
+{
+    const Language language = runningTranslated ? translatedTo : sourceLanguage();
+    sidePanel(runningTranslated)->showRunning(language, message);
+    statusLabel->setText(tr("%1 (%2): %3")
+                             .arg(runningTranslated ? tr("Translated") : tr("Source"), targetText(language), message));
+    setRole(statusLabel, "status");
+}
+
+void CompilerPage::onRunFinished(const RunResult& run)
+{
+    sidePanel(runningTranslated)->showResult(run);
+    if (runningTranslated) {
+        translatedRun = run;
+        hasTranslatedRun = true;
+    } else {
+        sourceRun = run;
+        hasSourceRun = true;
+    }
+    // Run Both: the translated program runs next, even when the source failed, so both sides
+    // can be seen. Stop ends the whole job.
+    if (job == RunJob::Both && !runningTranslated && run.status != RunStatus::Stopped) {
+        runSide(true);
+        return;
+    }
+    finishJob(run.status == RunStatus::Stopped);
+}
+
+void CompilerPage::finishJob(bool stopped)
+{
+    const RunJob finished = job;
+    job = RunJob::None;
+    if (stopped) {
+        runState = RunState::Failed;
+        statusLabel->setText(tr("■ Stopped."));
+        setRole(statusLabel, "error");
+    } else if (finished == RunJob::Both) {
+        showComparison();
+    } else {
+        const RunResult& run = finished == RunJob::Output ? translatedRun : sourceRun;
+        const QString side = finished == RunJob::Output ? tr("Translated") : tr("Source");
+        const bool ok = run.status == RunStatus::Ok;
+        runState = ok ? RunState::Passed : RunState::Failed;
+        statusLabel->setText(ok ? tr("✓ %1 ran — exit 0 · %2 ms").arg(side).arg(run.runMs)
+                                : tr("✗ %1: %2 — %3").arg(side, runStatusText(run.status), run.message));
+        setRole(statusLabel, ok ? "success" : "error");
+    }
+    showPipeline();
+    updateRunControls();
+}
+
+// The banner and the diff after Run Both & Compare. Trailing whitespace and CRLF / LF do not
+// count (see comparableLines).
+void CompilerPage::showComparison()
+{
+    const QString banner = "QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px;"
+                           " padding: 8px 12px; font-weight: 600; }";
+    const QString ok = banner.arg("#DCFCE7", "#166534", "#86EFAC");
+    const QString bad = banner.arg("#FEE2E2", "#991B1B", "#FCA5A5");
+
+    if (!hasSourceRun || !hasTranslatedRun || !sourceRun.ran() || !translatedRun.ran()) {
+        const RunResult& failed = (hasSourceRun && sourceRun.ran()) ? translatedRun : sourceRun;
+        const QString side = &failed == &sourceRun ? tr("source") : tr("translated");
+        compareBanner->setText(tr("Not compared — the %1 program did not run to its end: %2.")
+                                   .arg(side, runStatusText(failed.status).toHtmlEscaped()));
+        compareBanner->setStyleSheet(bad);
+        compareBanner->show();
+        runState = RunState::Failed;
+        statusLabel->setText(tr("✗ Not compared: the %1 program did not run (%2).")
+                                 .arg(side, runStatusText(failed.status)));
+        setRole(statusLabel, "error");
+        return;
+    }
+
+    const OutputComparison comparison = compareOutputs(sourceRun.stdoutText, translatedRun.stdoutText);
+    QString extra;
+    if (sourceRun.exitCode != translatedRun.exitCode)
+        extra = tr(" (the exit codes differ: %1 and %2)").arg(sourceRun.exitCode).arg(translatedRun.exitCode);
+
+    if (comparison.match) {
+        compareBanner->setText(tr("Outputs match ✓ — the %1 and the %2 program printed the same %3.%4")
+                                   .arg(targetText(sourceRun.language), targetText(translatedRun.language),
+                                        countText(int(comparison.left.size()), tr("line")),
+                                        extra.toHtmlEscaped()));
+        compareBanner->setStyleSheet(ok);
+        compareBanner->show();
+        diffTable->hide();
+        runState = sourceRun.status == RunStatus::Ok && translatedRun.status == RunStatus::Ok
+                       ? RunState::Passed
+                       : RunState::Failed;
+        statusLabel->setText(tr("✓ Outputs match"));
+        setRole(statusLabel, "success");
+        return;
+    }
+
+    const int first = comparison.firstDifference;
+    compareBanner->setText(tr("Outputs differ ✗ — first difference at line %1.%2")
+                               .arg(first + 1)
+                               .arg(extra.toHtmlEscaped()));
+    compareBanner->setStyleSheet(bad);
+    compareBanner->show();
+    runState = RunState::Failed;
+    statusLabel->setText(tr("✗ Outputs differ at line %1").arg(first + 1));
+    setRole(statusLabel, "error");
+
+    // Line by line, same line numbers on both sides; every differing row is tinted and the
+    // first one is bold and scrolled into view (not selected: the selection colour would hide
+    // the red).
+    diffTable->setHorizontalHeaderLabels({tr("Line"),
+                                          tr("Source output (%1)").arg(targetText(sourceRun.language)),
+                                          tr("Translated output (%1)").arg(targetText(translatedRun.language))});
+    const int rows = int(std::max(comparison.left.size(), comparison.right.size()));
+    diffTable->setRowCount(0);
+    diffTable->setRowCount(rows);
+    const QColor differs("#FEF2F2");
+    const QColor firstColour("#FECACA");
+    for (int row = 0; row < rows; ++row) {
+        const bool hasLeft = row < comparison.left.size();
+        const bool hasRight = row < comparison.right.size();
+        const bool same = hasLeft && hasRight && comparison.left.at(row) == comparison.right.at(row);
+        auto* number = makeNumberItem(row + 1);
+        auto* left = hasLeft ? makeCodeItem(comparison.left.at(row)) : makeItem(tr("(no line)"), Theme::textMuted);
+        auto* right = hasRight ? makeCodeItem(comparison.right.at(row)) : makeItem(tr("(no line)"), Theme::textMuted);
+        if (!same) {
+            for (QTableWidgetItem* item : {number, left, right}) {
+                item->setBackground(row == first ? firstColour : differs);
+                if (row == first) {
+                    QFont font = item->font();
+                    font.setBold(true);
+                    item->setFont(font);
+                }
+            }
+        }
+        diffTable->setItem(row, 0, number);
+        diffTable->setItem(row, 1, left);
+        diffTable->setItem(row, 2, right);
+    }
+    diffTable->show();
+    diffTable->scrollToItem(diffTable->item(first, 0), QAbstractItemView::PositionAtCenter);
+    sourcePanel->markDifference(first);
+    translatedPanel->markDifference(first);
+}
+
+void CompilerPage::clearComparison()
+{
+    if (compareBanner == nullptr)
+        return;
+    compareBanner->hide();
+    diffTable->hide();
+    diffTable->setRowCount(0);
+    sourcePanel->markDifference(-1);
+    translatedPanel->markDifference(-1);
+}
+
+// A click on "main.cpp:12:5: error ..." (or a stack-trace line) in the Run tab: the source
+// side's lines are the editor's, the translated side's lines are the Output tab's.
+void CompilerPage::jumpToRunLine(bool translated, int line, int column)
+{
+    if (translated) {
+        showResultTab(OutputTab);
+        outputView->goToLine(line, std::max(column, 1));
+    } else {
+        editor->goToLine(line, std::max(column, 1));
+    }
 }

@@ -16,6 +16,8 @@ int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
     QApplication::setApplicationName("Compiler Studio");
+    // QSettings key: the Run settings (toolchain paths, timeout), shared with minicc.
+    QApplication::setOrganizationName("CompilerStudio");
     Theme::apply(app);
 #ifdef HAS_3D_EXPLAINER
     if (const int code = runExplainerSnapshot(QApplication::arguments()); code >= 0)

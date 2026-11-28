@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -46,7 +47,7 @@ QString firstLine(const QString& text)
     return text.section('\n', 0, 0).trimmed();
 }
 
-// The path with symbolic links resolved (Oracle's "javapath" folder holds links to the JDK).
+// The path with symbolic links resolved.
 QString canonical(const QString& path)
 {
     const QString resolved = QFileInfo(path).canonicalFilePath();
@@ -206,6 +207,35 @@ Tool findJava(const ToolOverrides& overrides, const Tool& javac)
     return firstWorking(paths, {"-version"});
 }
 
+// The JDK a java executable belongs to, from its java.home property. Oracle's installer puts
+// small forwarding launchers in "Common Files\Oracle\Java\javapath" on the PATH; they start the
+// real java.exe as a child process, so the runner uses the real one (a timeout must be able to
+// kill the program, not only the launcher).
+QString javaHome(const QString& java)
+{
+    const Probe result = probe(java, {"-XshowSettings:properties", "-version"});
+    static const QRegularExpression home(R"re(^\s*java\.home\s*=\s*(.+?)\s*$)re",
+                                         QRegularExpression::MultilineOption);
+    const QRegularExpressionMatch match = home.match(result.output);
+    return match.hasMatch() ? match.captured(1) : QString();
+}
+
+// Replaces java (and javac, unless Settings name it) by the executables of the JDK they belong to.
+void useRealJdk(Tool& javac, Tool& java, const ToolOverrides& overrides)
+{
+    if (!java.found())
+        return;
+    const QString home = javaHome(java.program);
+    if (home.isEmpty())
+        return;
+    const QString realJava = QDir(home).filePath("bin/" + exeName("java"));
+    if (QFileInfo(realJava).isFile())
+        java.program = canonical(realJava);
+    const QString realJavac = QDir(home).filePath("bin/" + exeName("javac"));
+    if (overrides.javac.trimmed().isEmpty() && QFileInfo(realJavac).isFile())
+        javac.program = canonical(realJavac);
+}
+
 // `dotnet --version` fails when only the runtime is installed, which is what we want: building
 // Program.cs needs the SDK.
 Tool findDotnet(const ToolOverrides& overrides)
@@ -355,6 +385,7 @@ Toolchain detectToolchain(const ToolOverrides& overrides)
     toolchain.gxx = findGxx(overrides);
     toolchain.javac = findJavac(overrides);
     toolchain.java = findJava(overrides, toolchain.javac);
+    useRealJdk(toolchain.javac, toolchain.java, overrides);
     toolchain.dotnet = findDotnet(overrides);
     toolchain.python = findPython(overrides);
 

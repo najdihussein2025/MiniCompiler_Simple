@@ -11,6 +11,7 @@
 #include <QLockFile>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -129,7 +130,7 @@ CodeRunner::CodeRunner(QObject* parent) : QObject(parent)
         if (process == nullptr)
             return;
         timedOut = true;
-        process->kill();
+        killProcess();
     });
 }
 
@@ -137,7 +138,7 @@ CodeRunner::~CodeRunner()
 {
     if (process != nullptr) {
         process->disconnect(this);
-        process->kill();
+        killProcess();
         process->waitForFinished(2000);
         delete process;
         process = nullptr;
@@ -148,6 +149,28 @@ CodeRunner::~CodeRunner()
 QString CodeRunner::tempRoot()
 {
     return QDir(QDir::tempPath()).filePath("CompilerStudio");
+}
+
+// Kills the current step and everything it started. On Windows QProcess::kill() only ends the
+// process itself: a launcher such as Oracle's javapath\java.exe, which starts the real JVM as a
+// child, would leave that JVM running. taskkill /T ends the whole tree; it runs before kill(),
+// while the parent still links the tree together.
+void CodeRunner::killProcess()
+{
+    if (process == nullptr || process->state() == QProcess::NotRunning)
+        return;
+#ifdef Q_OS_WIN
+    const qint64 pid = process->processId();
+    const QString taskkill = QStandardPaths::findExecutable("taskkill");
+    if (pid > 0 && !taskkill.isEmpty()) {
+        QProcess killer;
+        killer.setStandardOutputFile(QProcess::nullDevice());
+        killer.setStandardErrorFile(QProcess::nullDevice());
+        killer.start(taskkill, {"/T", "/F", "/PID", QString::number(pid)});
+        killer.waitForFinished(5000);
+    }
+#endif
+    process->kill();
 }
 
 bool CodeRunner::start(const RunRequest& request)
@@ -187,7 +210,7 @@ void CodeRunner::stop()
         return;
     stopRequested = true;
     if (process != nullptr)
-        process->kill();
+        killProcess();
 }
 
 RunResult CodeRunner::runAndWait(const RunRequest& request)
@@ -381,7 +404,7 @@ void CodeRunner::readOutput(QProcess::ProcessChannel channel)
     // A compiler that prints a lot is left alone; a program in a print loop is stopped.
     if (steps.at(stepIndex).stage == RunStage::Run && !limitHit) {
         limitHit = true;
-        process->kill();
+        killProcess();
     }
 }
 
@@ -485,8 +508,15 @@ void CodeRunner::finishLater(RunResult done)
 void CodeRunner::cleanUp()
 {
     if (workDir) {
-        workDir->setAutoRemove(true);
-        workDir.reset();   // deletes the folder; a locked file leaves it for removeStaleRunFolders
+        // Windows can keep a just-killed program's files locked for a moment: try again a
+        // little later, and removeStaleRunFolders() catches whatever is still left.
+        const QString path = workDir->path();
+        workDir->setAutoRemove(false);
+        if (!workDir->remove()) {
+            for (int delay : {500, 3000})
+                QTimer::singleShot(delay, [path]() { QDir(path).removeRecursively(); });
+        }
+        workDir.reset();
     }
     if (dotnetLock) {
         dotnetLock->unlock();

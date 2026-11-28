@@ -117,6 +117,7 @@ private:
     bool preparePython(QString& error);
 
     void startStep();
+    void killProcess();
     void readOutput(QProcess::ProcessChannel channel);
     void onStepFinished(int exitCode, QProcess::ExitStatus exitStatus);
     void onProcessError(QProcess::ProcessError error);

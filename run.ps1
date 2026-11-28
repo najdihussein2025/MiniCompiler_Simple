@@ -1,7 +1,7 @@
 # run.ps1 — builds the project with CMake + Ninja + MinGW and starts it.
 #
 #   .\run.ps1                      build, then open the GUI (CompilerStudio)
-#   .\run.ps1 -Tests               build, then run all tests (core_tests)
+#   .\run.ps1 -Tests               build, then run all tests (core_tests, then runner_tests)
 #   .\run.ps1 -BuildOnly           just build
 #   .\run.ps1 -Clean               delete the build folder first
 #
@@ -44,7 +44,16 @@ if ($LASTEXITCODE -ne 0) { throw "Build failed." }
 
 if ($Tests) {
     & (Join-Path $build "core_tests.exe")
-    exit $LASTEXITCODE
+    $coreExit = $LASTEXITCODE
+    # The runner tests compile and run real programs (g++, javac/java, dotnet, python); a
+    # language whose toolchain is not installed is skipped. They need Qt, like the GUI.
+    $runnerTests = Join-Path $build "runner_tests.exe"
+    $runnerExit = 0
+    if (Test-Path $runnerTests) {
+        & $runnerTests
+        $runnerExit = $LASTEXITCODE
+    }
+    exit $(if ($coreExit -ne 0) { $coreExit } else { $runnerExit })
 }
 
 # Copy the Qt DLLs (and, for the 3D explainer, the Qt Quick / Quick 3D / TextToSpeech DLLs
