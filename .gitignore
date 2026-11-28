@@ -2,3 +2,4 @@ build*/
 *.user
 .vscode/
 .claude/settings.local.json
+aqtinstall.log

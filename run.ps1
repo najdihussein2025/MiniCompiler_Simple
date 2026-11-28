@@ -41,24 +41,34 @@ if (-not (Test-Path (Join-Path $build "build.ninja"))) {
 
 cmake --build $build
 if ($LASTEXITCODE -ne 0) { throw "Build failed." }
-if ($BuildOnly) { return }
 
 if ($Tests) {
     & (Join-Path $build "core_tests.exe")
     exit $LASTEXITCODE
 }
 
-# Copy the Qt DLLs next to the .exe once, so it also starts with a double-click.
+# Copy the Qt DLLs (and, for the 3D explainer, the Qt Quick / Quick 3D / TextToSpeech DLLs
+# and QML plugins) next to the .exe, so it also starts with a double-click or from the
+# debugger. Done again whenever the .exe is newer than the last deployment, so a newly
+# enabled Qt module is picked up. --qmldir lets windeployqt find the QML imports.
 $exe = Join-Path $build "CompilerStudio.exe"
-if (-not (Test-Path (Join-Path $build "Qt6Core.dll"))) {
+$stamp = Join-Path $build "deployed.stamp"
+$qmlDir = Join-Path $root "src\explainer\qml"
+$needsDeploy = -not (Test-Path (Join-Path $build "Qt6Core.dll")) -or -not (Test-Path $stamp) -or
+               ((Get-Item $exe).LastWriteTime -gt (Get-Item $stamp).LastWriteTime)
+if ($needsDeploy) {
     if (-not (Get-Command windeployqt -ErrorAction SilentlyContinue)) {
         throw "windeployqt was not found. Run setup.ps1 again, or add the Qt bin folder to PATH."
     }
     # Be explicit about the destination. Without --dir, windeployqt can resolve
     # the output relative to the current shell instead of the executable folder.
-    windeployqt --dir $build --no-translations --no-system-d3d-compiler --no-opengl-sw $exe | Out-Null
-    if (-not (Test-Path (Join-Path $build "Qt6Core.dll"))) {
+    $deployArgs = @("--dir", $build, "--no-translations", "--no-system-d3d-compiler", "--no-opengl-sw")
+    if (Test-Path $qmlDir) { $deployArgs += @("--qmldir", $qmlDir) }
+    windeployqt @deployArgs $exe | Out-Null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $build "Qt6Core.dll"))) {
         throw "Qt deployment failed: Qt6Core.dll was not created next to CompilerStudio.exe."
     }
+    Set-Content -Path $stamp -Value (Get-Date -Format o) -Encoding ascii
 }
+if ($BuildOnly) { return }
 Start-Process $exe -WorkingDirectory $root

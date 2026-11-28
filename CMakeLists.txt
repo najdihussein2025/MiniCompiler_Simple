@@ -26,9 +26,19 @@ target_link_libraries(core_tests PRIVATE minicompiler_core)
 target_compile_definitions(core_tests PRIVATE SAMPLES_DIR="${CMAKE_SOURCE_DIR}/tests/samples")
 add_test(NAME core_tests COMMAND core_tests)
 
+# The 3D narrated explainer of the Automata Lab (Qt Quick 3D in a QQuickWidget + Qt
+# TextToSpeech). Without those modules the option switches itself off and the Automata Lab
+# keeps its 2D drawing.
+option(ENABLE_3D_EXPLAINER "Build the 3D narrated explainer of the Automata Lab" ON)
+
 # Everything below needs Qt (optional: skipped if Qt 6 is not installed).
 find_package(Qt6 COMPONENTS Core Widgets QUIET)
+if(Qt6_FOUND AND Qt6_DIR MATCHES "[Aa]naconda")
+    message(FATAL_ERROR "CMake found the Qt inside Anaconda (${Qt6_DIR}). Configure with "
+                        "-DCMAKE_PREFIX_PATH=C:/Qt/6.8.3/mingw_64 (run.ps1 does this).")
+endif()
 if(Qt6_FOUND)
+    message(STATUS "Using Qt ${Qt6_VERSION} from ${Qt6_DIR}")
     set(CMAKE_AUTOMOC ON)
     set(CMAKE_AUTORCC ON)
 
@@ -56,6 +66,51 @@ if(Qt6_FOUND)
         ${CMAKE_SOURCE_DIR}/src/gui/*.qrc)
     add_executable(CompilerStudio WIN32 ${GUI_SOURCES})
     target_link_libraries(CompilerStudio PRIVATE minicompiler_runner Qt6::Widgets)
+
+    # The option says what you want; EXPLAINER_ACTIVE says what this Qt can build. Missing
+    # modules switch it off for this configure only, so installing them later is enough.
+    set(EXPLAINER_ACTIVE OFF)
+    if(ENABLE_3D_EXPLAINER)
+        find_package(Qt6 COMPONENTS Quick QuickWidgets Quick3D TextToSpeech QUIET)
+        set(EXPLAINER_MISSING "")
+        foreach(module Quick QuickWidgets Quick3D TextToSpeech)
+            if(NOT Qt6${module}_FOUND)
+                list(APPEND EXPLAINER_MISSING Qt6${module})
+            endif()
+        endforeach()
+        if(EXPLAINER_MISSING)
+            message(WARNING "3D explainer switched OFF: ${EXPLAINER_MISSING} not found next to ${Qt6_DIR}. "
+                            "Install them with aqtinstall (modules qtquick3d qtshadertools qtspeech) "
+                            "or configure with -DENABLE_3D_EXPLAINER=OFF. The Automata Lab keeps its 2D view.")
+        else()
+            set(EXPLAINER_ACTIVE ON)
+        endif()
+    endif()
+
+    if(EXPLAINER_ACTIVE)
+        message(STATUS "3D explainer: ON (Qt Quick 3D + TextToSpeech)")
+        qt_policy(SET QTP0001 NEW)   # QML modules live under qrc:/qt/qml/
+        file(GLOB EXPLAINER_SOURCES CONFIGURE_DEPENDS
+            ${CMAKE_SOURCE_DIR}/src/explainer/*.cpp
+            ${CMAKE_SOURCE_DIR}/src/explainer/*.h)
+        file(GLOB EXPLAINER_QML RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} CONFIGURE_DEPENDS
+            ${CMAKE_SOURCE_DIR}/src/explainer/qml/*.qml)
+        foreach(qml_file ${EXPLAINER_QML})
+            get_filename_component(qml_name ${qml_file} NAME)
+            set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS ${qml_name})
+        endforeach()
+        target_sources(CompilerStudio PRIVATE ${EXPLAINER_SOURCES})
+        # Loaded with QQuickWidget::loadFromModule("MiniCompiler.Explainer", "Scene").
+        qt_add_qml_module(CompilerStudio
+            URI MiniCompiler.Explainer
+            VERSION 1.0
+            QML_FILES ${EXPLAINER_QML})
+        target_compile_definitions(CompilerStudio PRIVATE HAS_3D_EXPLAINER)
+        target_link_libraries(CompilerStudio PRIVATE
+            Qt6::Quick Qt6::QuickWidgets Qt6::Quick3D Qt6::TextToSpeech)
+    else()
+        message(STATUS "3D explainer: OFF (the Automata Lab uses its 2D view)")
+    endif()
 else()
     message(STATUS "Qt6 not found: building only the core library and core_tests "
                    "(the GUI, minicc and the runner need Qt 6).")
