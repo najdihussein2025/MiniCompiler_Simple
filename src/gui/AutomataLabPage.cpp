@@ -490,6 +490,7 @@ void AutomataLabPage::connectExplainer()
                 std::vector<TraceMove> moves;
                 for (const SimulationPanel::Move& move : path)
                     moves.push_back({move.from, move.symbol.toStdString(), move.to});
+                setCinematic(true, false);   // the run fills the window
                 setFocusMode(true);
                 controller->startTrace(results[currentStage].automaton, word, moves, result);
             });
@@ -508,6 +509,20 @@ void AutomataLabPage::connectExplainer()
         connect(explainerPanel, &ExplainerPanel::cinematicRequested, this, [this] { setCinematic(true); });
     }
     connect(view3d, &Explainer3DView::escapePressed, this, [this] { setCinematic(false); });
+    // The on-screen controls of the full-window view.
+    connect(controller, &ExplainerController::commandRequested, this, [this](const QString& name) {
+        if (name == "toggle") {
+            stepPanel->togglePlaying();
+        } else if (name == "prev" || name == "next") {
+            stepPanel->stopPlaying();
+            stepPanel->showStep(stepPanel->currentStep() + (name == "next" ? 1 : -1));
+        } else if (name == "fullscreen") {
+            setCinematic(true, !cinematicFullScreen);
+        } else if (name == "exit") {
+            stepPanel->stopPlaying();
+            setCinematic(false);
+        }
+    });
 
     // Cinematic mode keys, active only while it is on (Space would otherwise type in fields).
     const auto key = [this](QKeySequence sequence, std::function<void()> action) {
@@ -537,10 +552,11 @@ void AutomataLabPage::playbackChanged(bool playing)
         return;
     ++advanceSerial;
     if (playing) {
-        // Pressing Play shows the cinematic 3D explainer instead of the flat drawing.
+        // Pressing Play shows the 3D explainer, filling the window, instead of the flat drawing.
         traceRunning = false;
         simulationPanel->stop();
         setThreeD(true);
+        setCinematic(true, false);
     }
     stepPanel->setExternalPacing(playing);
     view3d->controller()->setPlaying(playing);
@@ -591,13 +607,27 @@ void AutomataLabPage::setFocusMode(bool on)
 // Cinematic mode (for presenting): the window goes full screen and everything but the 3D view
 // is hidden — header, input, stage row, table, side panels and the main window's tabs. The
 // 3D view itself never moves to another window (Qt 6.8's QQuickWidget does not survive that).
-void AutomataLabPage::setCinematic(bool on)
+void AutomataLabPage::setCinematic(bool on, bool fullScreen)
 {
 #ifdef HAS_3D_EXPLAINER
-    if (!view3d || on == cinematic)
+    if (!view3d)
+        return;
+    QWidget* window = this->window();
+    if (on && cinematic) {
+        // Already only the 3D view: switch between full window and full screen.
+        if (fullScreen != cinematicFullScreen) {
+            if (fullScreen)
+                window->showFullScreen();
+            else
+                window->setWindowState(windowStateBeforeCinematic);
+            cinematicFullScreen = fullScreen;
+            view3d->controller()->setImmersive(true, fullScreen);
+        }
+        return;
+    }
+    if (on == cinematic)
         return;
     cinematic = on;
-    QWidget* window = this->window();
     if (on) {
         setThreeD(true);
         hiddenForCinematic.clear();
@@ -620,7 +650,11 @@ void AutomataLabPage::setCinematic(bool on)
             w->hide();
         layout()->setContentsMargins(0, 0, 0, 0);
         windowStateBeforeCinematic = window->windowState();
-        window->showFullScreen();
+        cinematicFullScreen = fullScreen;
+        if (fullScreen)
+            window->showFullScreen();
+        else if (!window->isMaximized() && !window->isFullScreen())
+            window->showMaximized();   // the full window is as big as the screen allows
         view3d->setFocus();
     } else {
         for (const QPointer<QWidget>& w : hiddenForCinematic) {
@@ -630,8 +664,10 @@ void AutomataLabPage::setCinematic(bool on)
         hiddenForCinematic.clear();
         layout()->setContentsMargins(20, 16, 20, 16);
         window->setWindowState(windowStateBeforeCinematic);
+        cinematicFullScreen = false;
         setFocusMode(stepPanel->isPlaying());
     }
+    view3d->controller()->setImmersive(on, cinematicFullScreen);
     for (QShortcut* shortcut : cinematicKeys)
         shortcut->setEnabled(on);
 #else

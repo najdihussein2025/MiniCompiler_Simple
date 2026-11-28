@@ -55,7 +55,9 @@ private:
     void beatFinished();
     void endTrace();                // a 3D word test is over or interrupted
     void setFocusMode(bool on);     // the 3D view takes the table's room while it plays
-    void setCinematic(bool on);     // full screen, only the 3D view (Esc exits)
+    // Only the 3D view, filling the window (Play / Run) or the whole screen (Cinematic mode).
+    // Esc or the view's Exit button leaves it.
+    void setCinematic(bool on, bool fullScreen = true);
     QString stepFacts(int index) const;
     const Automaton& stageInput(int stage) const;
 
@@ -85,6 +87,7 @@ private:
     QButtonGroup* viewButtons = nullptr;
     ExplainerPanel* explainerPanel = nullptr;
     bool cinematic = false;
+    bool cinematicFullScreen = false;
     QList<QPointer<QWidget>> hiddenForCinematic;   // what cinematic mode hid, to show it again
     Qt::WindowStates windowStateBeforeCinematic;
     QList<QShortcut*> cinematicKeys;      // Esc, Space, ←, → (enabled in cinematic mode only)

@@ -304,7 +304,66 @@ Item {
         }
     }
 
+    // Entering the full view: zoom and orbit go back to automatic, so the camera can follow.
+    Connections {
+        target: root.controller
+        function onCameraResetSerialChanged() {
+            root.interacting = false
+            resetCamera.restart()
+        }
+    }
+
     // ---- overlays ----
+
+    // Controls of the full view (the side panels are hidden there).
+    component ControlButton: Rectangle {
+        id: button
+        property string text
+        property string command
+        property bool accent: false
+        width: label.implicitWidth + 26
+        height: 34
+        radius: 8
+        color: accent ? (hover.hovered ? "#3b82f6" : "#2563eb")
+                      : (hover.hovered ? "#22304d" : "#cc111a2b")
+        border.color: accent ? "#60a5fa" : "#33415f"
+        Text {
+            id: label
+            anchors.centerIn: parent
+            text: button.text
+            color: "white"
+            font.pixelSize: 14
+            font.bold: button.accent
+        }
+        HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: root.controller.command(button.command) }
+    }
+    Row {
+        visible: root.controller.immersive
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.margins: 14
+        spacing: 6
+        ControlButton { text: qsTr("⏮  Prev"); command: "prev" }
+        ControlButton {
+            text: root.controller.playing ? qsTr("❚❚  Pause") : qsTr("▶  Play")
+            command: "toggle"
+            accent: true
+        }
+        ControlButton { text: qsTr("Next  ⏭"); command: "next" }
+    }
+    Row {
+        visible: root.controller.immersive
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 14
+        spacing: 6
+        ControlButton {
+            text: root.controller.fullScreen ? qsTr("Window") : qsTr("Full screen")
+            command: "fullscreen"
+        }
+        ControlButton { text: qsTr("✕  Exit (Esc)"); command: "exit" }
+    }
 
     Text {
         anchors.centerIn: parent

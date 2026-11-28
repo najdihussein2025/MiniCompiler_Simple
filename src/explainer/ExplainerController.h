@@ -43,6 +43,10 @@ class ExplainerController : public QObject {
     Q_PROPERTY(BoxModel* boxes READ boxList CONSTANT)
     Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool playing READ isPlaying NOTIFY playingChanged)
+    // The 3D view fills the window (Play / Run / cinematic): QML shows its own controls.
+    Q_PROPERTY(bool immersive READ isImmersive NOTIFY immersiveChanged)
+    Q_PROPERTY(bool fullScreen READ isFullScreen NOTIFY immersiveChanged)
+    Q_PROPERTY(int cameraResetSerial READ cameraResetSerial NOTIFY immersiveChanged)
     Q_PROPERTY(QString message READ message NOTIFY messageChanged)
     // Camera: the whole stage, and what the current beat is about.
     Q_PROPERTY(QVector3D sceneCenter READ sceneCenter NOTIFY boundsChanged)
@@ -94,6 +98,14 @@ public:
     void setVoiceOn(bool on);
     void stopNarration();                             // silence now (scrubbing, stop)
     void setSubtitle(const QString& text, const QString& badge = QString());
+    void setImmersive(bool on, bool fullScreen);
+    bool isImmersive() const { return immersive; }
+    bool isFullScreen() const { return fullScreenOn; }
+    int cameraResetSerial() const { return cameraResets; }
+
+    // From the on-screen controls of the full-window view: "prev", "toggle", "next", "exit",
+    // "fullscreen". The page performs them.
+    Q_INVOKABLE void command(const QString& name) { emit commandRequested(name); }
 
     SceneModel* primaryLayer() { return &primary; }
     SceneModel* secondaryLayer() { return &secondary; }
@@ -135,6 +147,8 @@ signals:
     void subtitleChanged();
     void wordChanged();
     void tokenChanged();
+    void immersiveChanged();
+    void commandRequested(const QString& name);
 
 private:
     enum class Beat { None, Step, TraceMove, TraceVerdict };
@@ -156,6 +170,9 @@ private:
     StepAnimator animator;
 
     bool playing = false;
+    bool immersive = false;
+    bool fullScreenOn = false;
+    int cameraResets = 0;
     QString messageText;
     QVector3D sceneMin, sceneMax;
     QVector3D focusMin{1, 1, 1}, focusMax{-1, -1, -1};

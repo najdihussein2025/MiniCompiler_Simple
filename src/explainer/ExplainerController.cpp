@@ -169,6 +169,17 @@ void ExplainerController::setPlaying(bool on)
     emit playingChanged();
 }
 
+void ExplainerController::setImmersive(bool on, bool fullScreen)
+{
+    if (on == immersive && fullScreen == fullScreenOn)
+        return;
+    if (on && !immersive)
+        ++cameraResets;   // entering the full view: zoom and orbit back to automatic
+    immersive = on;
+    fullScreenOn = on && fullScreen;
+    emit immersiveChanged();
+}
+
 void ExplainerController::setSpeed(double factor)
 {
     animator.setSpeed(factor);
