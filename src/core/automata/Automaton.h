@@ -71,6 +71,9 @@ struct SimulationResult {
     // holds one state; for an NFA it holds every state the NFA could be in (after ε-closure).
     std::vector<std::set<int>> trace;
     std::string message;          // e.g. "Rejected: no transition on 'c' (position 3)"
+    // Index in the word of the character that has no transition (the run got stuck there),
+    // or -1 when the whole word was read.
+    int stuckAt = -1;
 };
 
 SimulationResult simulate(const Automaton& automaton, const std::string& input);

@@ -219,7 +219,8 @@ std::string distinguishingSymbol(const DfaTable& table, const std::vector<int>& 
 
 // Explains which old groups were split in this round and collects their states to highlight.
 std::string describeSplits(const DfaTable& table, const std::vector<int>& oldGroupOf,
-                           const std::vector<int>& newGroupOf, std::vector<int>& highlighted)
+                           const std::vector<int>& newGroupOf, std::vector<int>& highlighted,
+                           std::vector<GroupSplit>& splits)
 {
     std::string text;
     for (const std::vector<int>& oldGroup : groupMembers(oldGroupOf)) {
@@ -234,20 +235,31 @@ std::string describeSplits(const DfaTable& table, const std::vector<int>& oldGro
             text += " " + groupText(table, piece.second);
         const int first = pieces.begin()->second.front();
         const int other = std::next(pieces.begin())->second.front();
-        text += " because on '" + distinguishingSymbol(table, oldGroupOf, first, other) +
-                "' " + table.names[first] + " and " + table.names[other] + " go to different groups.";
+        const std::string symbol = distinguishingSymbol(table, oldGroupOf, first, other);
+        text += " because on '" + symbol + "' " + table.names[first] + " and " + table.names[other] +
+                " go to different groups.";
         highlighted.insert(highlighted.end(), oldGroup.begin(), oldGroup.end());
+
+        GroupSplit split;
+        split.group = oldGroup;
+        for (const auto& piece : pieces)
+            split.pieces.push_back(piece.second);
+        split.symbol = symbol;
+        split.witnessA = first;
+        split.witnessB = other;
+        splits.push_back(split);
     }
     return text;
 }
 
 void recordStep(std::vector<AlgorithmStep>& steps, const std::string& title, const std::string& explanation,
                 const Automaton& snapshot, const std::vector<int>& highlighted,
-                const std::vector<int>& groupOf = {})
+                const std::vector<int>& groupOf, StepDetail detail)
 {
     AlgorithmStep step;
     step.title = title;
     step.groupOf = groupOf;
+    step.detail = std::move(detail);
     step.explanation = explanation;
     step.snapshot = snapshot;
     step.highlighted = highlighted;
@@ -259,25 +271,33 @@ std::vector<int> refineUntilStable(const DfaTable& table, std::vector<AlgorithmS
 {
     const Automaton picture = tableToAutomaton(table);
     std::vector<int> groupOf = initialPartition(table);
+    StepDetail first;
+    first.kind = StepKind::MooreRound;
+    first.round = 0;
     recordStep(steps, "round 0",
                "Round 0: split the states into accepting and non-accepting: " +
-                   partitionText(table, groupOf) + ".", picture, {}, groupOf);
+                   partitionText(table, groupOf) + ".", picture, {}, groupOf, first);
 
     for (int round = 1;; ++round) {
         const std::vector<int> refined = refinePartition(table, groupOf);
         std::vector<int> highlighted;
-        const std::string splits = describeSplits(table, groupOf, refined, highlighted);
+        StepDetail detail;
+        detail.round = round;
+        detail.previousGroupOf = groupOf;
+        const std::string splits = describeSplits(table, groupOf, refined, highlighted, detail.splits);
         const std::string roundName = "Round " + std::to_string(round);
         if (highlighted.empty()) {
+            detail.kind = StepKind::MooreStable;
             recordStep(steps, "round " + std::to_string(round),
                        roundName + ": no group splits, the partition " + partitionText(table, groupOf) +
                            " is stable. Each group becomes one state of the minimal DFA.",
-                       picture, {}, groupOf);
+                       picture, {}, groupOf, detail);
             return groupOf;
         }
+        detail.kind = StepKind::MooreRound;
         recordStep(steps, "round " + std::to_string(round),
                    roundName + ": " + partitionText(table, refined) + "." + splits, picture, highlighted,
-                   refined);
+                   refined, detail);
         groupOf = refined;
     }
 }
@@ -349,6 +369,45 @@ std::string unreachableText(const Automaton& dfa, const std::vector<int>& reacha
     return "Removed the states that can never be reached from the start: " + removed + ".";
 }
 
+std::vector<std::string> unreachableNames(const Automaton& dfa, const std::vector<int>& reachable)
+{
+    std::vector<bool> isReachable(dfa.states.size(), false);
+    for (int id : reachable)
+        isReachable[id] = true;
+    std::vector<std::string> names;
+    for (const State& state : dfa.states) {
+        if (!isReachable[state.id])
+            names.push_back(originalName(state.id));
+    }
+    return names;
+}
+
+// The groups of two or more equivalent states that became one state of the minimal DFA (the
+// dead state's group, which is dropped, is not a merge).
+StepDetail mergeDetail(const DfaTable& table, const std::vector<int>& groupOf, const Automaton& minimal)
+{
+    StepDetail detail;
+    detail.kind = StepKind::MooreResult;
+    const int dropped = droppedGroup(table, groupOf);
+    const std::vector<std::vector<int>> members = groupMembers(groupOf);
+    for (size_t g = 0; g < members.size(); ++g) {
+        if (members[g].size() < 2 || static_cast<int>(g) == dropped)
+            continue;
+        std::vector<std::string> names;
+        for (int s : members[g])
+            names.push_back(table.names[s]);
+        int into = NO_STATE;
+        for (const State& state : minimal.states) {
+            if (state.label == groupText(table, members[g]))
+                into = state.id;
+        }
+        detail.mergedGroups.push_back(members[g]);
+        detail.mergedNames.push_back(names);
+        detail.mergedInto.push_back(into);
+    }
+    return detail;
+}
+
 }  // namespace
 
 AlgorithmResult DfaMinimizer::minimize(const Automaton& dfa)
@@ -363,14 +422,20 @@ AlgorithmResult DfaMinimizer::minimize(const Automaton& dfa)
     DfaTable table;
     if (!buildTable(dfa, reachable, table, result.error))
         return result;
+    StepDetail removed;
+    removed.kind = StepKind::MooreUnreachable;
+    removed.removedStates = unreachableNames(dfa, reachable);
     recordStep(result.steps, "unreachable states", unreachableText(dfa, reachable),
-               tableToAutomaton(table), {});
+               tableToAutomaton(table), {}, {}, removed);
 
     if (addDeadStateIfNeeded(table)) {
+        StepDetail dead;
+        dead.kind = StepKind::MooreDeadState;
+        dead.deadState = table.deadState;
         recordStep(result.steps, "dead state",
                    "Some moves are missing, so we add a dead state ∅ that receives them and loops on "
                    "every symbol. The comparison of successors now works for every state.",
-                   tableToAutomaton(table), {table.deadState});
+                   tableToAutomaton(table), {table.deadState}, {}, dead);
     }
 
     const std::vector<int> groupOf = refineUntilStable(table, result.steps);
@@ -382,6 +447,7 @@ AlgorithmResult DfaMinimizer::minimize(const Automaton& dfa)
                           " reachable states). Merged groups are highlighted.";
     if (droppedGroup(table, groupOf) != NO_STATE)
         summary += " The dead state's group is left out again, so the DFA stays partial like the input.";
-    recordStep(result.steps, "result", summary, result.automaton, mergedStates(result.automaton));
+    recordStep(result.steps, "result", summary, result.automaton, mergedStates(result.automaton), {},
+               mergeDetail(table, groupOf, result.automaton));
     return result;
 }

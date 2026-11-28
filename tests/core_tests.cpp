@@ -29,6 +29,7 @@ int runSemanticTests();
 int runCodegenTests();
 int runRegressionTests();
 int runLanguageTests();
+int runExplanationTests();
 
 namespace fs = std::filesystem;
 
@@ -216,6 +217,7 @@ int main()
         {"automata", runAutomataTests}, {"lexer", runLexerTests},     {"parser", runParserTests},
         {"semantic", runSemanticTests}, {"codegen", runCodegenTests},
         {"regression", runRegressionTests}, {"language", runLanguageTests},
+        {"explanation", runExplanationTests},
     };
 
     int totalFailures = 0;

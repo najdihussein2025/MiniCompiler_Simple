@@ -133,6 +133,7 @@ SimulationResult simulate(const Automaton& automaton, const std::string& input)
         if (next.empty()) {
             result.message = "Rejected: no transition on '" + std::string(1, input[i]) +
                              "' (position " + std::to_string(i + 1) + ")";
+            result.stuckAt = static_cast<int>(i);
             return result;
         }
         current = next;

@@ -72,7 +72,7 @@ private:
     void exploreTransition(int from, char symbol);
     void recordStep(const std::string& title, const std::string& explanation,
                     const std::vector<int>& highlighted, const std::set<int>& nfaStates,
-                    bool always = false);
+                    StepDetail detail, bool always = false);
 
     const Automaton& nfa;
     std::vector<AlgorithmStep>& steps;
@@ -105,12 +105,17 @@ void SubsetConstruction::exploreTransition(int from, char symbol)
 {
     const std::string a(1, symbol);
     const std::set<int> moved = moveOnSymbol(nfa, nfaSetOf[from], symbol);
+    StepDetail detail;
+    detail.symbol = a;
+    detail.fromState = from;
+    detail.sourceSet = asList(nfaSetOf[from]);
     if (moved.empty()) {
+        detail.kind = StepKind::SubsetNoMove;
         recordStep(dfaName(from) + " on '" + a + "'",
                    "move(" + dfaName(from) + ", '" + a + "') = ∅: no state of " +
                        setLabel(nfa, nfaSetOf[from]) + " has an arrow labelled '" + a +
                        "'. The DFA gets no transition here.",
-                   {from}, nfaSetOf[from]);
+                   {from}, nfaSetOf[from], detail);
         return;
     }
     const std::set<int> closure = epsilonClosure(nfa, moved);
@@ -120,6 +125,11 @@ void SubsetConstruction::exploreTransition(int from, char symbol)
     if (to < 0)
         return;
     dfa.addTransition(from, a, to);
+    detail.kind = StepKind::SubsetMove;
+    detail.toState = to;
+    detail.createdState = isNew;
+    detail.moveSet = asList(moved);
+    detail.closureSet = asList(closure);
 
     std::string text = "move(" + dfaName(from) + ", '" + a + "') = " + setLabel(nfa, moved) +
                        ", then ε-closure = " + setLabel(nfa, closure) + ". ";
@@ -128,12 +138,12 @@ void SubsetConstruction::exploreTransition(int from, char symbol)
     if (isNew && dfa.states[to].isAccepting)
         text += " It contains an accepting NFA state, so " + dfaName(to) + " is accepting.";
     const std::vector<int> highlighted = from == to ? std::vector<int>{from} : std::vector<int>{from, to};
-    recordStep(dfaName(from) + " on '" + a + "'", text, highlighted, closure);
+    recordStep(dfaName(from) + " on '" + a + "'", text, highlighted, closure, detail);
 }
 
 void SubsetConstruction::recordStep(const std::string& title, const std::string& explanation,
                                     const std::vector<int>& highlighted,
-                                    const std::set<int>& nfaStates, bool always)
+                                    const std::set<int>& nfaStates, StepDetail detail, bool always)
 {
     if (steps.size() >= kMaxShownSteps && !always)
         return;
@@ -143,6 +153,7 @@ void SubsetConstruction::recordStep(const std::string& title, const std::string&
     step.snapshot = dfa;
     step.highlighted = highlighted;
     step.inputHighlighted = asList(nfaStates);
+    step.detail = std::move(detail);
     steps.push_back(step);
 }
 
@@ -150,12 +161,18 @@ Automaton SubsetConstruction::run()
 {
     const std::set<int> startClosure = epsilonClosure(nfa, {nfa.startState});
     dfa.startState = addDfaState(startClosure);
+    StepDetail start;
+    start.kind = StepKind::SubsetStart;
+    start.toState = dfa.startState;
+    start.createdState = true;
+    start.moveSet = {nfa.startState};
+    start.closureSet = asList(startClosure);
     recordStep("start state",
                "D0 = ε-closure({" + nfa.states[nfa.startState].label + "}) = " +
                    setLabel(nfa, startClosure) +
                    ": every NFA state reachable from the start without reading anything. "
                    "Each DFA state is written under its set of NFA states.",
-               {dfa.startState}, startClosure);
+               {dfa.startState}, startClosure, start);
 
     const std::vector<char> alphabet = inputAlphabet(nfa);
     while (!unmarked.empty() && !tooManyStates) {
@@ -170,7 +187,9 @@ Automaton SubsetConstruction::run()
                           "when its set contains an accepting NFA state.";
     if (steps.size() >= kMaxShownSteps)
         summary += " (Only the first " + std::to_string(kMaxShownSteps) + " steps are shown.)";
-    recordStep("result", summary, {}, {}, true);
+    StepDetail done;
+    done.kind = StepKind::SubsetResult;
+    recordStep("result", summary, {}, {}, done, true);
     return dfa;
 }
 

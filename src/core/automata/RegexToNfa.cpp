@@ -193,7 +193,15 @@ std::vector<std::string> splitPostfix(const std::string& postfix)
 struct Fragment {
     int start = 0;
     int accept = 0;
+    std::vector<int> states;   // every state of this machine (for the step records)
 };
+
+std::vector<int> joined(const std::vector<int>& a, const std::vector<int>& b)
+{
+    std::vector<int> all = a;
+    all.insert(all.end(), b.begin(), b.end());
+    return all;
+}
 
 // Evaluates the postfix regex with a stack of fragments, exactly like evaluating an
 // arithmetic expression in postfix: operands push, operators pop their arguments and push
@@ -208,9 +216,19 @@ public:
     bool apply(const std::string& token);
     Automaton finish(const std::string& automatonName);
     void recordStep(const std::string& title, const std::string& explanation,
-                    const std::vector<int>& highlighted);
+                    const std::vector<int>& highlighted, StepDetail detail = StepDetail());
 
 private:
+    // The transitions added since nfa.transitions had `mark` elements.
+    std::vector<Transition> addedSince(size_t mark) const
+    {
+        return std::vector<Transition>(nfa.transitions.begin() + static_cast<std::ptrdiff_t>(mark),
+                                       nfa.transitions.end());
+    }
+    StepDetail combineDetail(const std::string& operation, size_t mark,
+                             std::vector<std::vector<int>> operands,
+                             const std::vector<int>& newStates) const;
+
     int newState() { return nfa.addState("q" + std::to_string(nfa.states.size())); }
     std::string name(int stateId) const { return nfa.states[stateId].label; }
     Fragment pop();
@@ -273,114 +291,147 @@ Automaton ThompsonBuilder::snapshot() const
 }
 
 void ThompsonBuilder::recordStep(const std::string& title, const std::string& explanation,
-                                 const std::vector<int>& highlighted)
+                                 const std::vector<int>& highlighted, StepDetail detail)
 {
     AlgorithmStep step;
     step.title = title;
     step.explanation = explanation;
     step.snapshot = snapshot();
     step.highlighted = highlighted;
+    step.detail = std::move(detail);
     steps.push_back(step);
+}
+
+// The facts of an operator step: the machines it combined and what it added. The machine it
+// pushed is the top of the stack.
+StepDetail ThompsonBuilder::combineDetail(const std::string& operation, size_t mark,
+                                          std::vector<std::vector<int>> operands,
+                                          const std::vector<int>& newStates) const
+{
+    StepDetail detail;
+    detail.kind = StepKind::ThompsonCombine;
+    detail.operation = operation;
+    detail.operands = std::move(operands);
+    detail.newStates = newStates;
+    detail.newTransitions = addedSince(mark);
+    detail.fragmentStart = stack.back().start;
+    detail.fragmentAccept = stack.back().accept;
+    return detail;
 }
 
 void ThompsonBuilder::buildLiteral(const std::string& symbol)
 {
+    const size_t mark = nfa.transitions.size();
     const int start = newState();
     const int accept = newState();
     nfa.addTransition(start, symbol, accept);
-    stack.push_back({start, accept});
+    stack.push_back({start, accept, {start, accept}});
 
     const bool empty = symbol == EPSILON;
+    StepDetail detail;
+    detail.kind = StepKind::ThompsonFragment;
+    detail.operation = empty ? "empty" : "literal";
+    detail.symbol = symbol;
+    detail.newStates = {start, accept};
+    detail.newTransitions = addedSince(mark);
+    detail.fragmentStart = start;
+    detail.fragmentAccept = accept;
     recordStep(empty ? "empty string" : "literal '" + symbol + "'",
                std::string(empty ? "Empty string ε" : "Literal '" + symbol + "'") +
                    ": two new states " + name(start) + " → " + name(accept) + " joined by one " +
                    (empty ? "ε" : "'" + symbol + "'") + "-edge.",
-               {start, accept});
+               {start, accept}, detail);
 }
 
 void ThompsonBuilder::buildConcatenation()
 {
     const Fragment second = pop();
     const Fragment first = pop();
+    const size_t mark = nfa.transitions.size();
     nfa.addTransition(first.accept, EPSILON, second.start);
-    stack.push_back({first.start, second.accept});
+    stack.push_back({first.start, second.accept, joined(first.states, second.states)});
 
     recordStep("concatenation",
                "Concatenation: ε-move from " + name(first.accept) + " (end of the first machine) to " +
                    name(second.start) + " (start of the second). The result runs from " +
                    name(first.start) + " to " + name(second.accept) + ".",
-               {first.accept, second.start});
+               {first.accept, second.start},
+               combineDetail("concatenation", mark, {first.states, second.states}, {}));
 }
 
 void ThompsonBuilder::buildUnion()
 {
     const Fragment right = pop();
     const Fragment left = pop();
+    const size_t mark = nfa.transitions.size();
     const int start = newState();
     const int accept = newState();
     nfa.addTransition(start, EPSILON, left.start);
     nfa.addTransition(start, EPSILON, right.start);
     nfa.addTransition(left.accept, EPSILON, accept);
     nfa.addTransition(right.accept, EPSILON, accept);
-    stack.push_back({start, accept});
+    stack.push_back({start, accept, joined(joined(left.states, right.states), {start, accept})});
 
     recordStep("union",
                "Union: new start " + name(start) + " with ε-moves into both machines (" +
                    name(left.start) + " and " + name(right.start) + "); their ends " +
                    name(left.accept) + " and " + name(right.accept) + " lead by ε to the new accept " +
                    name(accept) + ".",
-               {start, accept});
+               {start, accept}, combineDetail("union", mark, {left.states, right.states}, {start, accept}));
 }
 
 void ThompsonBuilder::buildStar()
 {
     const Fragment inner = pop();
+    const size_t mark = nfa.transitions.size();
     const int start = newState();
     const int accept = newState();
     nfa.addTransition(start, EPSILON, inner.start);
     nfa.addTransition(start, EPSILON, accept);          // zero repetitions
     nfa.addTransition(inner.accept, EPSILON, inner.start);   // repeat again
     nfa.addTransition(inner.accept, EPSILON, accept);
-    stack.push_back({start, accept});
+    stack.push_back({start, accept, joined(inner.states, {start, accept})});
 
     recordStep("star",
                "Star: new start " + name(start) + " and accept " + name(accept) + ". The ε-move " +
                    name(start) + " → " + name(accept) + " skips the machine (zero times), the ε-move " +
                    name(inner.accept) + " → " + name(inner.start) + " repeats it.",
-               {start, accept});
+               {start, accept}, combineDetail("star", mark, {inner.states}, {start, accept}));
 }
 
 void ThompsonBuilder::buildPlus()
 {
     const Fragment inner = pop();
+    const size_t mark = nfa.transitions.size();
     const int start = newState();
     const int accept = newState();
     nfa.addTransition(start, EPSILON, inner.start);
     nfa.addTransition(inner.accept, EPSILON, inner.start);
     nfa.addTransition(inner.accept, EPSILON, accept);
-    stack.push_back({start, accept});
+    stack.push_back({start, accept, joined(inner.states, {start, accept})});
 
     recordStep("one or more",
                "Plus: like star but without the skip edge, so the machine runs at least once. " +
                    std::string("New start ") + name(start) + ", new accept " + name(accept) +
                    ", loop back " + name(inner.accept) + " → " + name(inner.start) + ".",
-               {start, accept});
+               {start, accept}, combineDetail("plus", mark, {inner.states}, {start, accept}));
 }
 
 void ThompsonBuilder::buildOptional()
 {
     const Fragment inner = pop();
+    const size_t mark = nfa.transitions.size();
     const int start = newState();
     const int accept = newState();
     nfa.addTransition(start, EPSILON, inner.start);
     nfa.addTransition(start, EPSILON, accept);
     nfa.addTransition(inner.accept, EPSILON, accept);
-    stack.push_back({start, accept});
+    stack.push_back({start, accept, joined(inner.states, {start, accept})});
 
     recordStep("optional",
                "Optional: new start " + name(start) + " either enters the machine or jumps by ε " +
                    "straight to the new accept " + name(accept) + ".",
-               {start, accept});
+               {start, accept}, combineDetail("optional", mark, {inner.states}, {start, accept}));
 }
 
 // The single fragment left on the stack is the whole regex: its start and accept states
@@ -396,7 +447,13 @@ Automaton ThompsonBuilder::finish(const std::string& automatonName)
                "Done: the NFA has " + std::to_string(nfa.states.size()) + " states and " +
                    std::to_string(nfa.transitions.size()) + " transitions. Start " + name(whole.start) +
                    ", single accept state " + name(whole.accept) + ".",
-               {whole.start, whole.accept});
+               {whole.start, whole.accept}, [&] {
+                   StepDetail detail;
+                   detail.kind = StepKind::ThompsonResult;
+                   detail.fragmentStart = whole.start;
+                   detail.fragmentAccept = whole.accept;
+                   return detail;
+               }());
     return nfa;
 }
 
@@ -450,7 +507,11 @@ AlgorithmResult RegexToNfa::build(const std::string& regex)
                        "Postfix form: " + postfix + "  ('.' marks concatenation). We read it left to right "
                        "with a stack of small NFAs: a literal pushes a machine, an operator pops its "
                        "operands and pushes the combined machine.",
-                       {});
+                       {}, [&] {
+                           StepDetail detail;
+                           detail.postfix = postfix;
+                           return detail;
+                       }());
 
     for (const std::string& token : splitPostfix(postfix)) {
         if (!builder.apply(token)) {
