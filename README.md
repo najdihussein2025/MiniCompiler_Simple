@@ -68,3 +68,21 @@ src/gui/             the Qt application: Compiler and Automata Lab pages
 tests/               unit tests (core_tests) and sample programs
 docs/                the lexer DFAs and the grammars, written out
 ```
+
+### Extra: the 3D narrated explainer
+
+The Automata Lab can also show its three algorithms as an animated, narrated 3D scene
+(Qt Quick 3D). A **2D / 3D** toggle in the stage row switches between the old drawing and the
+scene. **Play** goes to 3D, folds away the transition table and replays the steps: the camera
+zooms onto each step, new states and arrows pop in, `move(T, a)` and the ε-closure are shown
+with particles and light, and Moore's groups split apart and merge. **Test a word** sends a
+token along the path and ends with ACCEPTED or REJECTED. Every step, move and verdict gets one
+or two sentences written from the step's facts (`ExplanationBuilder`, tested in `core_tests`),
+shown as a subtitle and read aloud by the offline Windows voices (**NARRATION** card: voice,
+rate, speed 0.5× / 1× / 2×, Cinematic mode, Settings). An optional **Ask why** box rephrases
+an answer with a local Ollama model; without it the app works fully offline.
+
+It is built with `.\run.ps1` like the rest. It needs the Qt modules Quick, QuickWidgets,
+Quick3D and TextToSpeech (CMake option `ENABLE_3D_EXPLAINER`, ON by default). When they are
+missing, the option switches itself off with a warning and the Lab keeps its 2D view. Details,
+architecture and the screenshot list: `docs/3D_EXPLAINER.md`.
