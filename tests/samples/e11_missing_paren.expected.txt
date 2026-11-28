@@ -1,0 +1,3 @@
+Syntax
+8
+Expected ')' to close the condition of 'while'

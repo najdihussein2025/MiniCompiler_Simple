@@ -1,0 +1,72 @@
+<!DOCTYPE RCC>
+<RCC version="1.0">
+    <!-- The sample programs of tests/samples, one folder per source language, embedded so the
+         app needs no files next to it. -->
+    <qresource prefix="/samples/cpp">
+        <file alias="01_hello.cpp">../../tests/samples/01_hello.cpp</file>
+        <file alias="02_loops.cpp">../../tests/samples/02_loops.cpp</file>
+        <file alias="03_conditions.cpp">../../tests/samples/03_conditions.cpp</file>
+        <file alias="04_types.cpp">../../tests/samples/04_types.cpp</file>
+        <file alias="05_input.cpp">../../tests/samples/05_input.cpp</file>
+        <file alias="06_fizzbuzz.cpp">../../tests/samples/06_fizzbuzz.cpp</file>
+        <file alias="07_grades.cpp">../../tests/samples/07_grades.cpp</file>
+        <file alias="08_science.cpp">../../tests/samples/08_science.cpp</file>
+        <file alias="09_corner_cases.cpp">../../tests/samples/09_corner_cases.cpp</file>
+        <file alias="10_numbers.cpp">../../tests/samples/10_numbers.cpp</file>
+        <file alias="e10_return_string.cpp">../../tests/samples/e10_return_string.cpp</file>
+        <file alias="e11_missing_paren.cpp">../../tests/samples/e11_missing_paren.cpp</file>
+        <file alias="e12_string_compare.cpp">../../tests/samples/e12_string_compare.cpp</file>
+        <file alias="e13_number_too_large.cpp">../../tests/samples/e13_number_too_large.cpp</file>
+        <file alias="e1_lexical.cpp">../../tests/samples/e1_lexical.cpp</file>
+        <file alias="e2_missing_semicolon.cpp">../../tests/samples/e2_missing_semicolon.cpp</file>
+        <file alias="e3_undeclared.cpp">../../tests/samples/e3_undeclared.cpp</file>
+        <file alias="e4_redeclared.cpp">../../tests/samples/e4_redeclared.cpp</file>
+        <file alias="e5_type_mismatch.cpp">../../tests/samples/e5_type_mismatch.cpp</file>
+        <file alias="e6_string_arith.cpp">../../tests/samples/e6_string_arith.cpp</file>
+        <file alias="e7_unterminated_string.cpp">../../tests/samples/e7_unterminated_string.cpp</file>
+        <file alias="e8_modulo_double.cpp">../../tests/samples/e8_modulo_double.cpp</file>
+        <file alias="e9_else_without_if.cpp">../../tests/samples/e9_else_without_if.cpp</file>
+    </qresource>
+    <qresource prefix="/samples/java">
+        <file alias="01_hello.java">../../tests/samples/java/01_hello.java</file>
+        <file alias="02_loops.java">../../tests/samples/java/02_loops.java</file>
+        <file alias="03_conditions.java">../../tests/samples/java/03_conditions.java</file>
+        <file alias="04_types.java">../../tests/samples/java/04_types.java</file>
+        <file alias="05_input.java">../../tests/samples/java/05_input.java</file>
+        <file alias="06_fizzbuzz.java">../../tests/samples/java/06_fizzbuzz.java</file>
+        <file alias="07_numbers.java">../../tests/samples/java/07_numbers.java</file>
+        <file alias="e1_int_condition.java">../../tests/samples/java/e1_int_condition.java</file>
+        <file alias="e2_string_equals.java">../../tests/samples/java/e2_string_equals.java</file>
+        <file alias="e3_lossy.java">../../tests/samples/java/e3_lossy.java</file>
+        <file alias="e4_missing_semicolon.java">../../tests/samples/java/e4_missing_semicolon.java</file>
+        <file alias="e5_unassigned.java">../../tests/samples/java/e5_unassigned.java</file>
+    </qresource>
+    <qresource prefix="/samples/csharp">
+        <file alias="01_hello.cs">../../tests/samples/csharp/01_hello.cs</file>
+        <file alias="02_loops.cs">../../tests/samples/csharp/02_loops.cs</file>
+        <file alias="03_conditions.cs">../../tests/samples/csharp/03_conditions.cs</file>
+        <file alias="04_types.cs">../../tests/samples/csharp/04_types.cs</file>
+        <file alias="05_input.cs">../../tests/samples/csharp/05_input.cs</file>
+        <file alias="06_fizzbuzz.cs">../../tests/samples/csharp/06_fizzbuzz.cs</file>
+        <file alias="07_numbers.cs">../../tests/samples/csharp/07_numbers.cs</file>
+        <file alias="e1_char_from_int.cs">../../tests/samples/csharp/e1_char_from_int.cs</file>
+        <file alias="e2_hidden_name.cs">../../tests/samples/csharp/e2_hidden_name.cs</file>
+        <file alias="e3_void_return_value.cs">../../tests/samples/csharp/e3_void_return_value.cs</file>
+        <file alias="e4_lexical.cs">../../tests/samples/csharp/e4_lexical.cs</file>
+    </qresource>
+    <qresource prefix="/samples/python">
+        <file alias="01_hello.py">../../tests/samples/python/01_hello.py</file>
+        <file alias="02_loops.py">../../tests/samples/python/02_loops.py</file>
+        <file alias="03_conditions.py">../../tests/samples/python/03_conditions.py</file>
+        <file alias="04_types.py">../../tests/samples/python/04_types.py</file>
+        <file alias="05_input.py">../../tests/samples/python/05_input.py</file>
+        <file alias="06_fizzbuzz.py">../../tests/samples/python/06_fizzbuzz.py</file>
+        <file alias="07_numbers.py">../../tests/samples/python/07_numbers.py</file>
+        <file alias="e1_type_change.py">../../tests/samples/python/e1_type_change.py</file>
+        <file alias="e2_undefined.py">../../tests/samples/python/e2_undefined.py</file>
+        <file alias="e3_missing_colon.py">../../tests/samples/python/e3_missing_colon.py</file>
+        <file alias="e4_bad_dedent.py">../../tests/samples/python/e4_bad_dedent.py</file>
+        <file alias="e5_str_plus_int.py">../../tests/samples/python/e5_str_plus_int.py</file>
+        <file alias="e6_or_value.py">../../tests/samples/python/e6_or_value.py</file>
+    </qresource>
+</RCC>

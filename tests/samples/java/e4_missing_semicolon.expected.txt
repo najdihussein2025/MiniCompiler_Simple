@@ -1,0 +1,3 @@
+Syntax
+3
+Expected ';' after the declaration of 'total'

@@ -1,0 +1,3 @@
+Semantic
+8
+Operator '+' cannot join a string and an int

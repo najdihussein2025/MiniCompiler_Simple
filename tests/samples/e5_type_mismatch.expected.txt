@@ -1,0 +1,3 @@
+Semantic
+9
+Cannot assign an int to 'name' of type string

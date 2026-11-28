@@ -1,0 +1,3 @@
+Syntax
+7
+cannot return a value

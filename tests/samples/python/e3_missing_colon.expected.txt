@@ -1,0 +1,3 @@
+Syntax
+2
+Expected ':' after the condition of 'if'

@@ -1,0 +1,3 @@
+Semantic
+3
+keep the type of their first value

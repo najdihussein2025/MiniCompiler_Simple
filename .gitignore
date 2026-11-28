@@ -1,0 +1,4 @@
+build*/
+*.user
+.vscode/
+.claude/settings.local.json

@@ -1,0 +1,3 @@
+Lexical
+7
+Unterminated string literal

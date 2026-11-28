@@ -1,0 +1,3 @@
+Syntax
+12
+Expected a statement but found 'else'

@@ -1,0 +1,31 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Setup (first time only)",
+            "type": "shell",
+            "command": "powershell -ExecutionPolicy Bypass -File ${workspaceFolder}/setup.ps1",
+            "problemMatcher": []
+        },
+        {
+            "label": "Build and run",
+            "type": "shell",
+            "command": "powershell -ExecutionPolicy Bypass -File ${workspaceFolder}/run.ps1",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "Build",
+            "type": "shell",
+            "command": "powershell -ExecutionPolicy Bypass -File ${workspaceFolder}/run.ps1 -BuildOnly",
+            "problemMatcher": "$gcc"
+        },
+        {
+            "label": "Run tests",
+            "type": "shell",
+            "command": "powershell -ExecutionPolicy Bypass -File ${workspaceFolder}/run.ps1 -Tests",
+            "group": "test",
+            "problemMatcher": "$gcc"
+        }
+    ]
+}

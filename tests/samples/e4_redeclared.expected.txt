@@ -1,0 +1,3 @@
+Semantic
+10
+'counter' is already declared in this scope (line 8)

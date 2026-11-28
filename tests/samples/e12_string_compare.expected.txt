@@ -1,0 +1,3 @@
+Semantic
+8
+Cannot compare a string with an int using '=='

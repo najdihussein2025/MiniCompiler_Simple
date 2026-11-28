@@ -1,0 +1,464 @@
+// RegexToNfa.cpp
+// Thompson's construction (Ch. 2, slides 58–65): the regex is put in postfix form, then read
+// with a stack of small NFAs, one per sub-expression, joined by ε-moves.
+#include "RegexToNfa.h"
+
+#include <cctype>
+#include <vector>
+
+namespace {
+
+// The regex is first split into tokens. A token is one literal character, the empty-string
+// marker "\e", or one operator character. We keep the position for error messages.
+struct RegexToken {
+    std::string text;
+    int position = 0;    // 1-based column in the original regex
+};
+
+const std::string EMPTY_STRING_TOKEN = "\\e";
+const std::string CONCAT = ".";            // explicit concatenation, invisible in the input
+
+bool isOperand(const std::string& token)
+{
+    if (token == EMPTY_STRING_TOKEN)
+        return true;
+    return token.size() == 1 && std::isalnum(static_cast<unsigned char>(token[0]));
+}
+
+bool isPostfixOperator(const std::string& token)
+{
+    return token == "*" || token == "+" || token == "?";
+}
+
+std::string positionText(int position)
+{
+    return " at position " + std::to_string(position);
+}
+
+bool tokenizeRegex(const std::string& regex, std::vector<RegexToken>& tokens, std::string& error)
+{
+    for (size_t i = 0; i < regex.size(); ++i) {
+        const char c = regex[i];
+        const int position = static_cast<int>(i) + 1;
+        if (c == ' ')
+            continue;                                   // spaces are allowed for readability
+        if (c == '\\') {
+            if (i + 1 < regex.size() && regex[i + 1] == 'e') {
+                tokens.push_back({EMPTY_STRING_TOKEN, position});
+                ++i;
+                continue;
+            }
+            error = "Only \\e (the empty string) may follow a backslash" + positionText(position);
+            return false;
+        }
+        const std::string text(1, c);
+        if (!isOperand(text) && !isPostfixOperator(text) && c != '|' && c != '(' && c != ')') {
+            error = "Unsupported character '" + text + "'" + positionText(position);
+            return false;
+        }
+        tokens.push_back({text, position});
+    }
+    return true;
+}
+
+// Checks the shape of the expression with one left-to-right scan. `afterOperand` is true when
+// the previous token closes a complete sub-expression (a literal, ')' or a postfix operator):
+// only then may '|', ')' or '*', '+', '?' appear.
+bool checkRegexSyntax(const std::vector<RegexToken>& tokens, std::string& error)
+{
+    if (tokens.empty()) {
+        error = "The regular expression is empty (write \\e for the empty string)";
+        return false;
+    }
+    int depth = 0;
+    bool afterOperand = false;
+    for (const RegexToken& token : tokens) {
+        const std::string& t = token.text;
+        if (isOperand(t)) {
+            afterOperand = true;
+        } else if (t == "(") {
+            ++depth;
+            afterOperand = false;
+        } else if (t == ")") {
+            if (depth == 0) {
+                error = "Unbalanced parentheses: ')'" + positionText(token.position) + " has no matching '('";
+                return false;
+            }
+            if (!afterOperand) {
+                error = "Empty group or empty alternative before ')'" + positionText(token.position);
+                return false;
+            }
+            --depth;
+        } else if (t == "|") {
+            if (!afterOperand) {
+                error = "Empty alternative before '|'" + positionText(token.position);
+                return false;
+            }
+            afterOperand = false;
+        } else if (!afterOperand) {
+            error = "Operator '" + t + "'" + positionText(token.position) + " has nothing to apply to";
+            return false;
+        }
+    }
+    if (depth > 0) {
+        error = "Unbalanced parentheses: missing ')'";
+        return false;
+    }
+    if (!afterOperand) {
+        error = "Empty alternative at the end of the expression";
+        return false;
+    }
+    return true;
+}
+
+// Concatenation is implicit in "ab", so we make it visible: "a.b". A '.' goes between two
+// tokens when the left one ends a sub-expression and the right one starts a new one.
+std::vector<std::string> insertConcatenation(const std::vector<RegexToken>& tokens)
+{
+    std::vector<std::string> result;
+    for (size_t i = 0; i < tokens.size(); ++i) {
+        const std::string& current = tokens[i].text;
+        result.push_back(current);
+        if (i + 1 == tokens.size())
+            break;
+        const std::string& next = tokens[i + 1].text;
+        const bool leftEnds = isOperand(current) || current == ")" || isPostfixOperator(current);
+        const bool rightStarts = isOperand(next) || next == "(";
+        if (leftEnds && rightStarts)
+            result.push_back(CONCAT);
+    }
+    return result;
+}
+
+int precedence(const std::string& op)
+{
+    if (op == "|")
+        return 1;
+    if (op == CONCAT)
+        return 2;
+    return 0;                                           // '(' on the stack
+}
+
+// Dijkstra's shunting-yard algorithm. Postfix operators (*, +, ?) bind tighter than anything
+// else and already follow their operand, so they go straight to the output.
+std::string shuntingYard(const std::vector<std::string>& tokens)
+{
+    std::string output;
+    std::vector<std::string> operators;
+    for (const std::string& token : tokens) {
+        if (isOperand(token) || isPostfixOperator(token)) {
+            output += token;
+        } else if (token == "(") {
+            operators.push_back(token);
+        } else if (token == ")") {
+            while (operators.back() != "(") {
+                output += operators.back();
+                operators.pop_back();
+            }
+            operators.pop_back();
+        } else {
+            // Binary operator: first output the waiting operators that bind at least as tightly
+            // (left associativity).
+            while (!operators.empty() && precedence(operators.back()) >= precedence(token)) {
+                output += operators.back();
+                operators.pop_back();
+            }
+            operators.push_back(token);
+        }
+    }
+    while (!operators.empty()) {
+        output += operators.back();
+        operators.pop_back();
+    }
+    return output;
+}
+
+// Splits a postfix string back into tokens ("\e" is the only two-character token).
+std::vector<std::string> splitPostfix(const std::string& postfix)
+{
+    std::vector<std::string> tokens;
+    for (size_t i = 0; i < postfix.size(); ++i) {
+        if (postfix[i] == '\\' && i + 1 < postfix.size()) {
+            tokens.push_back(postfix.substr(i, 2));
+            ++i;
+        } else {
+            tokens.push_back(std::string(1, postfix[i]));
+        }
+    }
+    return tokens;
+}
+
+// A piece of NFA under construction. Thompson's machines always have exactly one start and
+// one accept state, which is what makes them easy to plug together.
+struct Fragment {
+    int start = 0;
+    int accept = 0;
+};
+
+// Evaluates the postfix regex with a stack of fragments, exactly like evaluating an
+// arithmetic expression in postfix: operands push, operators pop their arguments and push
+// the combined machine.
+class ThompsonBuilder {
+public:
+    explicit ThompsonBuilder(std::vector<AlgorithmStep>& stepLog) : steps(stepLog)
+    {
+        nfa.kind = AutomatonKind::NFA;
+    }
+
+    bool apply(const std::string& token);
+    Automaton finish(const std::string& automatonName);
+    void recordStep(const std::string& title, const std::string& explanation,
+                    const std::vector<int>& highlighted);
+
+private:
+    int newState() { return nfa.addState("q" + std::to_string(nfa.states.size())); }
+    std::string name(int stateId) const { return nfa.states[stateId].label; }
+    Fragment pop();
+    Automaton snapshot() const;
+
+    void buildLiteral(const std::string& symbol);
+    void buildConcatenation();
+    void buildUnion();
+    void buildStar();
+    void buildPlus();
+    void buildOptional();
+
+    Automaton nfa;
+    std::vector<Fragment> stack;
+    std::vector<AlgorithmStep>& steps;
+};
+
+bool ThompsonBuilder::apply(const std::string& token)
+{
+    const size_t needed = isOperand(token) ? 0 : (isPostfixOperator(token) ? 1 : 2);
+    if (stack.size() < needed)
+        return false;                                   // malformed postfix
+
+    if (token == EMPTY_STRING_TOKEN)
+        buildLiteral(EPSILON);
+    else if (isOperand(token))
+        buildLiteral(token);
+    else if (token == CONCAT)
+        buildConcatenation();
+    else if (token == "|")
+        buildUnion();
+    else if (token == "*")
+        buildStar();
+    else if (token == "+")
+        buildPlus();
+    else if (token == "?")
+        buildOptional();
+    else
+        return false;
+    return true;
+}
+
+Fragment ThompsonBuilder::pop()
+{
+    const Fragment top = stack.back();
+    stack.pop_back();
+    return top;
+}
+
+// While building, every fragment still on the stack is drawn with its own accept state and
+// the newest fragment gets the start arrow. Unconnected pieces simply float side by side.
+Automaton ThompsonBuilder::snapshot() const
+{
+    Automaton picture = nfa;
+    for (const Fragment& fragment : stack)
+        picture.states[fragment.accept].isAccepting = true;
+    if (!stack.empty())
+        picture.startState = stack.back().start;
+    return picture;
+}
+
+void ThompsonBuilder::recordStep(const std::string& title, const std::string& explanation,
+                                 const std::vector<int>& highlighted)
+{
+    AlgorithmStep step;
+    step.title = title;
+    step.explanation = explanation;
+    step.snapshot = snapshot();
+    step.highlighted = highlighted;
+    steps.push_back(step);
+}
+
+void ThompsonBuilder::buildLiteral(const std::string& symbol)
+{
+    const int start = newState();
+    const int accept = newState();
+    nfa.addTransition(start, symbol, accept);
+    stack.push_back({start, accept});
+
+    const bool empty = symbol == EPSILON;
+    recordStep(empty ? "empty string" : "literal '" + symbol + "'",
+               std::string(empty ? "Empty string ε" : "Literal '" + symbol + "'") +
+                   ": two new states " + name(start) + " → " + name(accept) + " joined by one " +
+                   (empty ? "ε" : "'" + symbol + "'") + "-edge.",
+               {start, accept});
+}
+
+void ThompsonBuilder::buildConcatenation()
+{
+    const Fragment second = pop();
+    const Fragment first = pop();
+    nfa.addTransition(first.accept, EPSILON, second.start);
+    stack.push_back({first.start, second.accept});
+
+    recordStep("concatenation",
+               "Concatenation: ε-move from " + name(first.accept) + " (end of the first machine) to " +
+                   name(second.start) + " (start of the second). The result runs from " +
+                   name(first.start) + " to " + name(second.accept) + ".",
+               {first.accept, second.start});
+}
+
+void ThompsonBuilder::buildUnion()
+{
+    const Fragment right = pop();
+    const Fragment left = pop();
+    const int start = newState();
+    const int accept = newState();
+    nfa.addTransition(start, EPSILON, left.start);
+    nfa.addTransition(start, EPSILON, right.start);
+    nfa.addTransition(left.accept, EPSILON, accept);
+    nfa.addTransition(right.accept, EPSILON, accept);
+    stack.push_back({start, accept});
+
+    recordStep("union",
+               "Union: new start " + name(start) + " with ε-moves into both machines (" +
+                   name(left.start) + " and " + name(right.start) + "); their ends " +
+                   name(left.accept) + " and " + name(right.accept) + " lead by ε to the new accept " +
+                   name(accept) + ".",
+               {start, accept});
+}
+
+void ThompsonBuilder::buildStar()
+{
+    const Fragment inner = pop();
+    const int start = newState();
+    const int accept = newState();
+    nfa.addTransition(start, EPSILON, inner.start);
+    nfa.addTransition(start, EPSILON, accept);          // zero repetitions
+    nfa.addTransition(inner.accept, EPSILON, inner.start);   // repeat again
+    nfa.addTransition(inner.accept, EPSILON, accept);
+    stack.push_back({start, accept});
+
+    recordStep("star",
+               "Star: new start " + name(start) + " and accept " + name(accept) + ". The ε-move " +
+                   name(start) + " → " + name(accept) + " skips the machine (zero times), the ε-move " +
+                   name(inner.accept) + " → " + name(inner.start) + " repeats it.",
+               {start, accept});
+}
+
+void ThompsonBuilder::buildPlus()
+{
+    const Fragment inner = pop();
+    const int start = newState();
+    const int accept = newState();
+    nfa.addTransition(start, EPSILON, inner.start);
+    nfa.addTransition(inner.accept, EPSILON, inner.start);
+    nfa.addTransition(inner.accept, EPSILON, accept);
+    stack.push_back({start, accept});
+
+    recordStep("one or more",
+               "Plus: like star but without the skip edge, so the machine runs at least once. " +
+                   std::string("New start ") + name(start) + ", new accept " + name(accept) +
+                   ", loop back " + name(inner.accept) + " → " + name(inner.start) + ".",
+               {start, accept});
+}
+
+void ThompsonBuilder::buildOptional()
+{
+    const Fragment inner = pop();
+    const int start = newState();
+    const int accept = newState();
+    nfa.addTransition(start, EPSILON, inner.start);
+    nfa.addTransition(start, EPSILON, accept);
+    nfa.addTransition(inner.accept, EPSILON, accept);
+    stack.push_back({start, accept});
+
+    recordStep("optional",
+               "Optional: new start " + name(start) + " either enters the machine or jumps by ε " +
+                   "straight to the new accept " + name(accept) + ".",
+               {start, accept});
+}
+
+// The single fragment left on the stack is the whole regex: its start and accept states
+// become the start and the only accept state of the final NFA.
+Automaton ThompsonBuilder::finish(const std::string& automatonName)
+{
+    const Fragment whole = stack.back();
+    nfa.name = automatonName;
+    nfa.startState = whole.start;
+    nfa.states[whole.accept].isAccepting = true;
+
+    recordStep("result",
+               "Done: the NFA has " + std::to_string(nfa.states.size()) + " states and " +
+                   std::to_string(nfa.transitions.size()) + " transitions. Start " + name(whole.start) +
+                   ", single accept state " + name(whole.accept) + ".",
+               {whole.start, whole.accept});
+    return nfa;
+}
+
+}  // namespace
+
+std::string RegexToNfa::toPostfix(const std::string& regex, std::string* error)
+{
+    std::vector<RegexToken> tokens;
+    std::string problem;
+    if (!tokenizeRegex(regex, tokens, problem) || !checkRegexSyntax(tokens, problem)) {
+        if (error)
+            *error = problem;
+        return "";
+    }
+    if (error)
+        error->clear();
+    return shuntingYard(insertConcatenation(tokens));
+}
+
+std::string RegexToNfa::withConcatenation(const std::string& regex, std::string* error)
+{
+    std::vector<RegexToken> tokens;
+    std::string problem;
+    if (!tokenizeRegex(regex, tokens, problem) || !checkRegexSyntax(tokens, problem)) {
+        if (error)
+            *error = problem;
+        return "";
+    }
+    if (error)
+        error->clear();
+    std::string text;
+    for (const std::string& token : insertConcatenation(tokens))
+        text += token;
+    return text;
+}
+
+AlgorithmResult RegexToNfa::build(const std::string& regex)
+{
+    AlgorithmResult result;
+    if (regex.size() > MAX_LENGTH) {
+        result.error = "The regular expression is too long (at most " +
+                       std::to_string(MAX_LENGTH) + " characters)";
+        return result;
+    }
+    const std::string postfix = toPostfix(regex, &result.error);
+    if (!result.ok())
+        return result;
+
+    ThompsonBuilder builder(result.steps);
+    builder.recordStep("postfix",
+                       "Postfix form: " + postfix + "  ('.' marks concatenation). We read it left to right "
+                       "with a stack of small NFAs: a literal pushes a machine, an operator pops its "
+                       "operands and pushes the combined machine.",
+                       {});
+
+    for (const std::string& token : splitPostfix(postfix)) {
+        if (!builder.apply(token)) {
+            result.error = "Internal error: malformed postfix expression " + postfix;
+            return result;
+        }
+    }
+
+    result.automaton = builder.finish("NFA for " + regex);
+    return result;
+}
