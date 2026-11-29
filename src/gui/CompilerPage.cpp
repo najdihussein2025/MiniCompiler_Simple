@@ -351,7 +351,7 @@ QWidget* CompilerPage::createInputPanel()
     inputEdit = new QPlainTextEdit(box);
     inputEdit->setFont(Theme::codeFont(10));
     inputEdit->setMinimumHeight(48);
-    inputEdit->setPlaceholderText(tr("Enter the values your program reads, or leave blank."));
+    inputEdit->setPlaceholderText(tr("Enter the values your program reads, one per line. Leave blank if it needs no input."));
     inputEdit->setToolTip(tr("Samples that need input may fill this in automatically."));
     auto* hint = makeHint(tr("A single run uses this input for the selected program. "
                              "Run Both & Compare gives both programs the same input."), box);
@@ -609,10 +609,12 @@ QWidget* CompilerPage::createRunTab()
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(10);
 
-    auto* caption = makeHint(tr("The programs compiled and run with the real toolchains. Run Source "
-                                "runs the editor, Run Output the translation, Run Both & Compare "
-                                "(F6) both, then compares what they print. Click an error line to "
-                                "jump to it."), page);
+    auto* header = new QHBoxLayout;
+    auto* back = makeFlatButton(tr("Back to Code"), page);
+    connect(back, &QPushButton::clicked, this, [this]() { showResultTab(CodeTab); });
+    header->addWidget(back);
+    header->addWidget(makeHint(tr("Select an error line to go to its code."), page), 1);
+
     compareBanner = new QLabel(page);
     compareBanner->setWordWrap(true);
     compareBanner->setTextFormat(Qt::RichText);
@@ -642,7 +644,7 @@ QWidget* CompilerPage::createRunTab()
     split->setStretchFactor(1, 2);
     split->setChildrenCollapsible(false);
 
-    layout->addWidget(caption);
+    layout->addLayout(header);
     layout->addWidget(compareBanner);
     layout->addWidget(split, 1);
 
@@ -1386,12 +1388,15 @@ void CompilerPage::startJob(RunJob newJob)
     if (job != RunJob::None || runner->isRunning())
         return;
     job = newJob;
+    runInput = inputEdit->toPlainText();
     clearComparison();
     sourcePanel->setVisible(newJob != RunJob::Output);
     translatedPanel->setVisible(newJob != RunJob::Source);
     if (newJob == RunJob::Both)
         translatedPanel->showIdle(tr("Waiting for the source program to finish…"));
     runState = RunState::Busy;
+    statusLabel->setText(tr("Running…"));
+    setRole(statusLabel, "status");
     showPipeline();
     updateRunControls();
     showResultTab(RunTab);
@@ -1409,7 +1414,7 @@ void CompilerPage::runSide(bool translated)
     RunRequest request;
     request.language = translated ? translatedTo : sourceLanguage();
     request.code = translated ? translatedCode : editor->toPlainText();
-    request.stdinText = inputEdit->toPlainText();
+    request.stdinText = runInput;
     request.timeoutMs = runSettings.timeoutSeconds * 1000;
     if (translated)
         hasTranslatedRun = false;
@@ -1451,6 +1456,7 @@ void CompilerPage::finishJob(bool stopped)
 {
     const RunJob finished = job;
     job = RunJob::None;
+    runInput.clear();
     if (stopped) {
         runState = RunState::Failed;
         statusLabel->setText(tr("■ Stopped."));

@@ -150,6 +150,7 @@ private:
     ToolOverrides runSettings;         // paths and timeout from Settings (QSettings)
     int detectionGeneration = 0;       // a newer detection makes an older result obsolete
     RunJob job = RunJob::None;
+    QString runInput;  // captured once for all programs in the current run
     bool runningTranslated = false;    // which side the runner is busy with
     RunState runState = RunState::None;
     RunResult sourceRun;
