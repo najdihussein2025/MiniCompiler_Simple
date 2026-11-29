@@ -83,6 +83,7 @@ private:
     const Automaton* selectedLexer() const;   // nullptr if it was removed from the store
     void showLexerAutomaton();
     void loadSelectedSample();
+    void detachSample();
     void openSourceFile();
     void showResult();
     void showTokens();
@@ -122,6 +123,8 @@ private:
     QComboBox* sourceBox = nullptr;      // the language of the program in the editor
     QComboBox* targetBox = nullptr;      // the language it is translated into
     QComboBox* sampleBox = nullptr;
+    QString loadedSampleCode;
+    QString sampleInput;
     QComboBox* lexerBox = nullptr;       // which stored automaton tokenises the source
     int shownLexerId = -1;               // the automaton drawn in the Lexer Automaton tab
     CodeEditor* editor = nullptr;

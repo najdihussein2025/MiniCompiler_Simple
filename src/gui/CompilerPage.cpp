@@ -292,7 +292,11 @@ CompilerPage::CompilerPage(Compiler& compiler, QWidget* parent)
     runner = new CodeRunner(this);
     connect(runner, &CodeRunner::progress, this, &CompilerPage::onRunProgress);
     connect(runner, &CodeRunner::finished, this, &CompilerPage::onRunFinished);
-    connect(editor, &QPlainTextEdit::textChanged, this, &CompilerPage::invalidateTranslation);
+    connect(editor, &QPlainTextEdit::textChanged, this, [this]() {
+        if (editor->toPlainText() != loadedSampleCode)
+            detachSample();
+        invalidateTranslation();
+    });
     runSettings = loadToolOverrides();
 
     fillLanguageChoices();
@@ -706,6 +710,7 @@ void CompilerPage::updateTargetChoices()
 // and the target if it was the same language.
 void CompilerPage::onSourceLanguageChanged()
 {
+    detachSample();
     updateTargetChoices();
     editor->setLanguage(sourceLanguage());
     {
@@ -885,6 +890,7 @@ void CompilerPage::openSourceFile()
         const QSignalBlocker blocker(sampleBox);
         sampleBox->setCurrentIndex(-1);
     }
+    detachSample();
     sourceFileLabel->setText(QFileInfo(path).fileName());
     editor->setPlainText(QString::fromUtf8(contents));
     inputEdit->clear();
@@ -900,15 +906,32 @@ void CompilerPage::loadSelectedSample()
     QFile file(sampleFolder(sourceLanguage()) + "/" + sampleBox->currentText());
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return;
-    sourceFileLabel->setText(sampleBox->currentText());
+    const QString fileName = sampleBox->currentText();
+    loadedSampleCode.clear();
+    sampleInput.clear();
     editor->setPlainText(QString::fromUtf8(file.readAll()));
+    loadedSampleCode = editor->toPlainText();
+    sourceFileLabel->setText(fileName);
     // The samples that read input come with a .stdin file: it becomes the program input.
-    QString input;
-    const QString inputPath = sampleStdinPath(sourceLanguage(), sampleBox->currentText());
+    const QString inputPath = sampleStdinPath(sourceLanguage(), fileName);
     QFile inputFile(inputPath);
     if (!inputPath.isEmpty() && inputFile.open(QIODevice::ReadOnly | QIODevice::Text))
-        input = QString::fromUtf8(inputFile.readAll());
-    inputEdit->setPlainText(input);
+        sampleInput = QString::fromUtf8(inputFile.readAll());
+    inputEdit->setPlainText(sampleInput);
+    sampleInput = inputEdit->toPlainText();
+}
+
+void CompilerPage::detachSample()
+{
+    if (loadedSampleCode.isEmpty())
+        return;
+    if (inputEdit->toPlainText() == sampleInput)
+        inputEdit->clear();
+    loadedSampleCode.clear();
+    sampleInput.clear();
+    const QSignalBlocker blocker(sampleBox);
+    sampleBox->setCurrentIndex(-1);
+    sourceFileLabel->clear();
 }
 
 void CompilerPage::showResultTab(ResultTab tab)
@@ -1387,6 +1410,25 @@ void CompilerPage::startJob(RunJob newJob)
 {
     if (job != RunJob::None || runner->isRunning())
         return;
+    if (inputEdit->toPlainText().isEmpty()) {
+        if (!loadedSampleCode.isEmpty()) {
+            inputEdit->setPlainText(sampleInput);
+        } else {
+            QMessageBox dialog(QMessageBox::Question, tr("Program input is empty"),
+                               tr("If your program reads a number or text, enter it before running."),
+                               QMessageBox::NoButton, this);
+            auto* enterInput = dialog.addButton(tr("Enter Input"), QMessageBox::RejectRole);
+            auto* runWithout = dialog.addButton(tr("Run Without Input"), QMessageBox::AcceptRole);
+            dialog.setDefaultButton(enterInput);
+            dialog.exec();
+            if (dialog.clickedButton() != runWithout) {
+                showResultTab(CodeTab);
+                inputEdit->setFocus();
+                return;
+            }
+        }
+    }
+
     job = newJob;
     runInput = inputEdit->toPlainText();
     clearComparison();
