@@ -49,7 +49,7 @@ programs with the real toolchains and shows the results in the **Run** tab:
 |---|---|
 | **Run Source** (next to Translate) | compiles and runs the program in the editor, in the **From** language |
 | **Run Output** (in the *Output* tab) | runs the translated program, in the **To** language. It is enabled only after a successful translation of the current text and languages |
-| **Run Both & Compare** (F6) | translates if needed, runs both programs, and compares what they print |
+| **Run Both & Compare** (F6) | after a successful translation, runs both programs with the same input and compares what they print |
 | **Stop** | kills the running compiler or program |
 
 - **Program Input (stdin)**, under the editor, is fed to both programs (`cin`, `Scanner`,

@@ -32,7 +32,7 @@ class CompilerPage : public QWidget {
     Q_OBJECT
 public:
     // The inner tabs on the right, in display order.
-    enum ResultTab { TokensTab, LexerTab, ParseTreeTab, SymbolsTab, DiagnosticsTab, OutputTab,
+    enum ResultTab { OutputTab, TokensTab, LexerTab, ParseTreeTab, SymbolsTab, DiagnosticsTab,
                      RunTab, ResultTabCount };
 
     explicit CompilerPage(Compiler& compiler, QWidget* parent = nullptr);
@@ -48,6 +48,7 @@ public:
 public slots:
     void compile();
     void clear();
+    void invalidateTranslation();
     // Re-reads the store into the "Lexer" choice (after an automaton was added or deleted).
     void refreshLexerChoices();
 
@@ -70,7 +71,6 @@ private:
     QWidget* createOutputTab();
     QWidget* createRunTab();
     QWidget* createInputPanel();
-    QWidget* createToolchainStatus();
 
     void fillLanguageChoices();
     void onSourceLanguageChanged();
@@ -82,6 +82,7 @@ private:
     const Automaton* selectedLexer() const;   // nullptr if it was removed from the store
     void showLexerAutomaton();
     void loadSelectedSample();
+    void openSourceFile();
     void showResult();
     void showTokens();
     void showSymbols();
@@ -100,7 +101,6 @@ private:
     enum class RunJob { None, Source, Output, Both };
     enum class RunState { None, Busy, Passed, Failed };   // the "Run" dot of the pipeline
     void startToolchainDetection();
-    void showToolchainStatus();
     void openRunSettings();
     bool translationIsFresh() const;   // a successful translation of exactly what is shown
     void updateRunControls();
@@ -132,6 +132,8 @@ private:
     QLabel* tokensCaption = nullptr;
     QLabel* symbolsCaption = nullptr;
     QLabel* outputCaption = nullptr;
+    QLabel* sourceRunHint = nullptr;
+    QLabel* outputRunHint = nullptr;
     AutomatonView* lexerView = nullptr;
     QLabel* lexerCaption = nullptr;
     ParseTreeView* treeView = nullptr;
@@ -163,8 +165,8 @@ private:
     QPushButton* runSourceButton = nullptr;
     QPushButton* runBothButton = nullptr;
     QPushButton* stopButton = nullptr;
+    QPushButton* openFileButton = nullptr;
     QPushButton* runOutputButton = nullptr;
-    QList<QLabel*> toolchainLabels;    // one per language, in allLanguages() order
     QPlainTextEdit* inputEdit = nullptr;
     RunSidePanel* sourcePanel = nullptr;
     RunSidePanel* translatedPanel = nullptr;
