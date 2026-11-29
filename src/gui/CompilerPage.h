@@ -32,7 +32,7 @@ class CompilerPage : public QWidget {
     Q_OBJECT
 public:
     // The inner tabs on the right, in display order.
-    enum ResultTab { OutputTab, TokensTab, LexerTab, ParseTreeTab, SymbolsTab, DiagnosticsTab,
+    enum ResultTab { CodeTab, TokensTab, LexerTab, ParseTreeTab, SymbolsTab, DiagnosticsTab,
                      RunTab, ResultTabCount };
 
     explicit CompilerPage(Compiler& compiler, QWidget* parent = nullptr);
@@ -68,7 +68,8 @@ private:
     QWidget* createParseTreeTab();
     QWidget* createSymbolsTab();
     QWidget* createDiagnosticsTab();
-    QWidget* createOutputTab();
+    QWidget* createCodeTab();
+    QWidget* createOutputPanel();
     QWidget* createRunTab();
     QWidget* createInputPanel();
 
@@ -131,6 +132,7 @@ private:
     QTableWidget* tokenTable = nullptr;
     QLabel* tokensCaption = nullptr;
     QLabel* symbolsCaption = nullptr;
+    QLabel* sourceFileLabel = nullptr;
     QLabel* outputCaption = nullptr;
     QLabel* sourceRunHint = nullptr;
     QLabel* outputRunHint = nullptr;

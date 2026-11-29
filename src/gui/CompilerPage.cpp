@@ -227,7 +227,7 @@ QString describeRun(const Automaton& dfa, const SimulationResult& run)
 
 // Puts zoom buttons and a hint above a diagram, so the controls are visible without
 // knowing about Ctrl + wheel.
-QWidget* wrapDiagram(DiagramView* view, QLabel* caption, QWidget* parent)
+QWidget* wrapDiagram(DiagramView* view, QLabel* caption, CompilerPage* parent)
 {
     auto* page = new QWidget(parent);
     auto* layout = new QVBoxLayout(page);
@@ -235,10 +235,14 @@ QWidget* wrapDiagram(DiagramView* view, QLabel* caption, QWidget* parent)
     layout->setSpacing(10);
 
     auto* bar = new QHBoxLayout;
+    auto* code = makeFlatButton(QObject::tr("Back to code"), page);
+    QObject::connect(code, &QPushButton::clicked, parent,
+                     [parent]() { parent->showResultTab(CompilerPage::CodeTab); });
+    bar->addWidget(code);
     bar->addWidget(caption, 1);
     auto* zoomOut = makeFlatButton("−", page);
     auto* zoomIn = makeFlatButton("+", page);
-    auto* fit = makeFlatButton(QObject::tr("Fit"), page);
+    auto* fit = makeFlatButton(QObject::tr("Fit diagram"), page);
     zoomOut->setToolTip(QObject::tr("Zoom out (Ctrl + wheel)"));
     zoomIn->setToolTip(QObject::tr("Zoom in (Ctrl + wheel)"));
     fit->setToolTip(QObject::tr("Show the whole drawing"));
@@ -273,19 +277,14 @@ CompilerPage::CompilerPage(Compiler& compiler, QWidget* parent)
     : QWidget(parent), compiler(compiler)
 {
     auto* toolbar = createToolbar();
-    auto* splitter = new QSplitter(Qt::Horizontal, this);
-    splitter->addWidget(createEditorPanel());
-    splitter->addWidget(createResultTabs());
-    splitter->setStretchFactor(0, 2);
-    splitter->setStretchFactor(1, 3);
-    splitter->setSizes({610, 770});
-    splitter->setChildrenCollapsible(false);
-
+    auto* tabs = createResultTabs();
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(16, 16, 16, 16);
+    layout->setSpacing(10);
     layout->addWidget(toolbar);
-    layout->addWidget(splitter);
-    showResultTab(OutputTab);
+    layout->addWidget(tabs, 1);
+    layout->addWidget(createStatusRow());
+    showResultTab(CodeTab);
 
     auto* runShortcut = new QShortcut(QKeySequence(Qt::Key_F6), this);
     connect(runShortcut, &QShortcut::activated, this, &CompilerPage::runBothAndCompare);
@@ -309,24 +308,18 @@ QWidget* CompilerPage::createEditorPanel()
 {
     auto* panel = new QWidget(this);
     auto* layout = new QVBoxLayout(panel);
-    layout->setContentsMargins(0, 0, 4, 0);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
     editor = new CodeEditor(panel);
-
-    // The program's input under the editor, in a splitter so either can be made bigger.
-    auto* split = new QSplitter(Qt::Vertical, panel);
-    split->addWidget(editor);
-    split->addWidget(createInputPanel());
-    split->setStretchFactor(0, 5);
-    split->setStretchFactor(1, 1);
-    split->setSizes({560, 110});
-    split->setChildrenCollapsible(false);
 
     auto* sourceActions = new QHBoxLayout;
     auto* sourceLabel = new QLabel(tr("Source code"), panel);
     sourceLabel->setFont(Theme::uiFont(10, QFont::DemiBold));
     sourceActions->addWidget(sourceLabel);
+    sourceFileLabel = makeHint(QString(), panel);
+    sourceFileLabel->setTextFormat(Qt::PlainText);
+    sourceActions->addWidget(sourceFileLabel);
     sourceRunHint = makeHint(QString(), panel);
     sourceActions->addWidget(sourceRunHint);
     sourceActions->addStretch();
@@ -341,8 +334,7 @@ QWidget* CompilerPage::createEditorPanel()
     fileActions->addWidget(sampleBox);
     fileActions->addStretch();
     layout->addLayout(fileActions);
-    layout->addWidget(split, 1);
-    layout->addWidget(createStatusRow());
+    layout->addWidget(editor, 1);
     return panel;
 }
 
@@ -463,20 +455,53 @@ QWidget* CompilerPage::createStatusRow()
     return row;
 }
 
+QWidget* CompilerPage::createCodeTab()
+{
+    auto* page = new QWidget(this);
+    auto* layout = new QVBoxLayout(page);
+    layout->setContentsMargins(12, 12, 12, 12);
+
+    auto* editors = new QSplitter(Qt::Horizontal, page);
+    editors->addWidget(createEditorPanel());
+    editors->addWidget(createOutputPanel());
+    editors->setStretchFactor(0, 1);
+    editors->setStretchFactor(1, 1);
+    editors->setSizes({680, 680});
+    editors->setChildrenCollapsible(false);
+
+    auto* runOptions = new QWidget(page);
+    auto* optionsLayout = new QHBoxLayout(runOptions);
+    optionsLayout->setContentsMargins(0, 0, 0, 0);
+    optionsLayout->addWidget(createInputPanel(), 1);
+    runBothButton = makeFlatButton(tr("Run Both && Compare"), runOptions);
+    runBothButton->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
+    connect(runBothButton, &QPushButton::clicked, this, &CompilerPage::runBothAndCompare);
+    optionsLayout->addWidget(runBothButton, 0, Qt::AlignTop);
+
+    auto* workspace = new QSplitter(Qt::Vertical, page);
+    workspace->addWidget(editors);
+    workspace->addWidget(runOptions);
+    workspace->setStretchFactor(0, 5);
+    workspace->setStretchFactor(1, 1);
+    workspace->setSizes({560, 110});
+    workspace->setChildrenCollapsible(false);
+    layout->addWidget(workspace);
+    return page;
+}
+
 QTabWidget* CompilerPage::createResultTabs()
 {
     resultTabs = new QTabWidget(this);
     resultTabs->setUsesScrollButtons(true);
-    // Seven tabs share the right half of the window: slightly tighter than the page tabs.
     resultTabs->setStyleSheet("QTabBar::tab { padding: 8px 11px; }");
 
-    resultTabs->addTab(createOutputTab(), tr("Output"));
+    resultTabs->addTab(createCodeTab(), tr("Code"));
     resultTabs->addTab(createTokensTab(), tr("Tokens"));
     resultTabs->addTab(createLexerTab(), tr("Lexer Automaton"));
     resultTabs->addTab(createParseTreeTab(), tr("Parse Tree"));
     resultTabs->addTab(createSymbolsTab(), tr("Symbol Table"));
     resultTabs->addTab(createDiagnosticsTab(), tr("Diagnostics"));
-    resultTabs->addTab(createRunTab(), tr("Run"));
+    resultTabs->addTab(createRunTab(), tr("Run Results"));
     return resultTabs;
 }
 
@@ -534,7 +559,7 @@ QWidget* CompilerPage::createDiagnosticsTab()
     diagnosticTable->setStyleSheet("QTableView::item { padding: 5px 4px; }");
     diagnosticTable->verticalHeader()->setMinimumSectionSize(ROW_HEIGHT);
     diagnosticTable->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    connect(diagnosticTable, &QTableWidget::cellClicked, this,
+    connect(diagnosticTable, &QTableWidget::cellActivated, this,
             [this](int row) { jumpToDiagnostic(row); });
 
     diagnosticSummary = new QLabel(this);
@@ -543,34 +568,31 @@ QWidget* CompilerPage::createDiagnosticsTab()
 
 // The translated program, next to the source editor on the left: together they are the split
 // source / target view.
-QWidget* CompilerPage::createOutputTab()
+QWidget* CompilerPage::createOutputPanel()
 {
     auto* page = new QWidget(this);
     auto* layout = new QVBoxLayout(page);
-    layout->setContentsMargins(12, 12, 12, 12);
+    layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(10);
 
     auto* bar = new QHBoxLayout;
+    auto* title = new QLabel(tr("Translated code"), page);
+    title->setFont(Theme::uiFont(10, QFont::DemiBold));
+    bar->addWidget(title);
     outputCaption = makeHint(QString(), page);
     bar->addWidget(outputCaption, 1);
+    outputRunHint = makeHint(QString(), page);
+    bar->addWidget(outputRunHint);
     runOutputButton = new QPushButton(tr("Run Output"), page);
     runOutputButton->setIcon(style()->standardIcon(QStyle::SP_MediaPlay));
     runOutputButton->setCursor(Qt::PointingHandCursor);
     connect(runOutputButton, &QPushButton::clicked, this, &CompilerPage::runOutput);
     bar->addWidget(runOutputButton, 0, Qt::AlignTop);
-    runBothButton = makeFlatButton(tr("Run Both && Compare"), page);
-    connect(runBothButton, &QPushButton::clicked, this, &CompilerPage::runBothAndCompare);
-    bar->addWidget(runBothButton, 0, Qt::AlignTop);
-    runOutputButton->hide();
-    runBothButton->hide();
-
     outputView = new CodeEditor(page, Language::Java);
     outputView->setReadOnly(true);
     outputView->setPlaceholderText(tr("Click Translate to generate the destination code."));
 
     layout->addLayout(bar);
-    outputRunHint = makeHint(QString(), page);
-    layout->addWidget(outputRunHint);
     layout->addWidget(outputView, 1);
     return page;
 }
@@ -723,10 +745,8 @@ void CompilerPage::updateCaptions()
                      "assignment and keeps that type.");
     symbolsCaption->setText(symbols);
 
-    outputCaption->setText(tr("%1 — the same program in %2, next to the %3 source on the left.")
-                               .arg(outputFileName(target), targetText(target), from));
+    outputCaption->setText(outputFileName(target));
     outputView->setLanguage(target);
-    resultTabs->setTabText(OutputTab, tr("%1 Output").arg(targetText(target)));
     updateRunControls();
 
     const QStringList help = pipelineStageHelp(source, target);
@@ -860,10 +880,11 @@ void CompilerPage::openSourceFile()
         const QSignalBlocker blocker(sampleBox);
         sampleBox->setCurrentIndex(-1);
     }
+    sourceFileLabel->setText(QFileInfo(path).fileName());
     editor->setPlainText(QString::fromUtf8(contents));
     inputEdit->clear();
     invalidateTranslation();
-    showResultTab(OutputTab);
+    showResultTab(CodeTab);
     editor->setFocus();
 }
 
@@ -874,6 +895,7 @@ void CompilerPage::loadSelectedSample()
     QFile file(sampleFolder(sourceLanguage()) + "/" + sampleBox->currentText());
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return;
+    sourceFileLabel->setText(sampleBox->currentText());
     editor->setPlainText(QString::fromUtf8(file.readAll()));
     // The samples that read input come with a .stdin file: it becomes the program input.
     QString input;
@@ -925,7 +947,7 @@ void CompilerPage::compile()
         clearComparison();
     }
     showResult();
-    showResultTab(result.success ? OutputTab : DiagnosticsTab);
+    showResultTab(result.success ? CodeTab : DiagnosticsTab);
     updateRunControls();
 }
 
@@ -935,6 +957,7 @@ void CompilerPage::clear()
         const QSignalBlocker blocker(sampleBox);
         sampleBox->setCurrentIndex(-1);
     }
+    sourceFileLabel->clear();
     editor->clear();
     inputEdit->clear();
     result = CompileResult();
@@ -943,7 +966,7 @@ void CompilerPage::clear()
     runState = RunState::None;
     clearComparison();
     showResult();
-    showResultTab(OutputTab);
+    showResultTab(CodeTab);
     editor->setFocus();
 }
 
@@ -1214,7 +1237,10 @@ void CompilerPage::jumpToDiagnostic(int row)
     if (row < 0 || row >= int(result.diagnostics.size()))
         return;
     const Diagnostic& diagnostic = result.diagnostics[row];
-    editor->goToLine(diagnostic.line, diagnostic.column);
+    if (diagnostic.line > 0) {
+        showResultTab(CodeTab);
+        editor->goToLine(diagnostic.line, diagnostic.column);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1299,7 +1325,6 @@ void CompilerPage::updateRunControls()
     why = missing(target);
     const bool fresh = translationIsFresh();
     showAvailability(outputRunHint, target, fresh);
-    runOutputButton->setVisible(fresh);
     runOutputButton->setEnabled(!busy && fresh && why.isEmpty());
     if (!why.isEmpty())
         runOutputButton->setToolTip(why);
@@ -1312,8 +1337,9 @@ void CompilerPage::updateRunControls()
     why = missing(source);
     if (why.isEmpty())
         why = missing(target);
-    runBothButton->setVisible(fresh);
     runBothButton->setEnabled(!busy && fresh && why.isEmpty());
+    if (!fresh)
+        why = tr("Translate successfully before running both programs.");
     runBothButton->setToolTip(why.isEmpty() ? tr("Run the %1 and the %2 program with the same input "
                                                  "and compare what they print  (F6)")
                                                   .arg(targetText(source), targetText(target))
@@ -1541,13 +1567,9 @@ void CompilerPage::clearComparison()
 }
 
 // A click on "main.cpp:12:5: error ..." (or a stack-trace line) in the Run tab: the source
-// side's lines are the editor's, the translated side's lines are the Output tab's.
+// side's lines are in the left editor, the translated side's in the right editor.
 void CompilerPage::jumpToRunLine(bool translated, int line, int column)
 {
-    if (translated) {
-        showResultTab(OutputTab);
-        outputView->goToLine(line, std::max(column, 1));
-    } else {
-        editor->goToLine(line, std::max(column, 1));
-    }
+    showResultTab(CodeTab);
+    (translated ? outputView : editor)->goToLine(line, std::max(column, 1));
 }

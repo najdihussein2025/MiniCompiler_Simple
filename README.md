@@ -11,6 +11,11 @@ source text ──► Lexer (DFA) ──► tokens ──► Parser (grammar) �
             ──► Semantic analysis (symbol table, types) ──► Code generator ──► target program
 ```
 
+The Compiler page's **Code** tab keeps source and translated code side by side.
+Type code, open a `.cpp`, `.java`, `.cs` or `.py` file, or choose a built-in sample,
+then click **Translate**. The analysis tabs and **Run Results** use the full workspace.
+Switching tabs keeps the code and results available.
+
 ## Where each requirement is
 
 | Brief | Requirement | Page in the app | Code |
