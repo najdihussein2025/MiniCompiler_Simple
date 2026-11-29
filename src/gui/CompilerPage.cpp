@@ -644,7 +644,7 @@ QWidget* CompilerPage::createRunTab()
     layout->addWidget(split, 1);
 
     sourcePanel->showIdle(tr("Run Source or Run Both & Compare to see the program's output."));
-    translatedPanel->showIdle(tr("Run Output or Run Both & Compare after a translation."));
+    translatedPanel->hide();
     return page;
 }
 
@@ -1384,6 +1384,10 @@ void CompilerPage::startJob(RunJob newJob)
         return;
     job = newJob;
     clearComparison();
+    sourcePanel->setVisible(newJob != RunJob::Output);
+    translatedPanel->setVisible(newJob != RunJob::Source);
+    if (newJob == RunJob::Both)
+        translatedPanel->showIdle(tr("Waiting for the source program to finish…"));
     runState = RunState::Busy;
     showPipeline();
     updateRunControls();
