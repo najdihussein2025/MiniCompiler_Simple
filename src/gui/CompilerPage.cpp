@@ -338,7 +338,7 @@ QWidget* CompilerPage::createEditorPanel()
     return panel;
 }
 
-// "Program Input (stdin)": what both runs read from cin, Scanner, Console.ReadLine or input().
+// Standard input for the selected program, or the same input for both programs in a comparison.
 QWidget* CompilerPage::createInputPanel()
 {
     auto* box = new QWidget(this);
@@ -351,10 +351,13 @@ QWidget* CompilerPage::createInputPanel()
     inputEdit = new QPlainTextEdit(box);
     inputEdit->setFont(Theme::codeFont(10));
     inputEdit->setMinimumHeight(48);
-    inputEdit->setPlaceholderText(tr("Read by both runs (cin, Scanner, Console.ReadLine, input()). "
-                                     "The samples that read input fill it in."));
+    inputEdit->setPlaceholderText(tr("Enter the values your program reads, or leave blank."));
+    inputEdit->setToolTip(tr("Samples that need input may fill this in automatically."));
+    auto* hint = makeHint(tr("A single run uses this input for the selected program. "
+                             "Run Both & Compare gives both programs the same input."), box);
     layout->addWidget(label);
     layout->addWidget(inputEdit, 1);
+    layout->addWidget(hint);
     return box;
 }
 
