@@ -43,6 +43,8 @@ class ExplainerController : public QObject {
     Q_PROPERTY(BoxModel* boxes READ boxList CONSTANT)
     Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(bool playing READ isPlaying NOTIFY playingChanged)
+    // Why playback is paused in the full view ("" = not paused by the user or the camera).
+    Q_PROPERTY(QString pauseNote READ pauseNote NOTIFY pauseNoteChanged)
     // The 3D view fills the window (Play / Run / cinematic): QML shows its own controls.
     Q_PROPERTY(bool immersive READ isImmersive NOTIFY immersiveChanged)
     Q_PROPERTY(bool fullScreen READ isFullScreen NOTIFY immersiveChanged)
@@ -56,7 +58,6 @@ class ExplainerController : public QObject {
     Q_PROPERTY(QVector3D focusExtent READ focusExtent NOTIFY focusChanged)
     // Narration.
     Q_PROPERTY(QString subtitle READ subtitle NOTIFY subtitleChanged)
-    Q_PROPERTY(QString subtitleBadge READ subtitleBadge NOTIFY subtitleChanged)
     // Test-word run: the word strip and the token.
     Q_PROPERTY(QString word READ word NOTIFY wordChanged)
     Q_PROPERTY(bool wordVisible READ isWordVisible NOTIFY wordChanged)
@@ -93,18 +94,19 @@ public:
 
     // --- playback and narration ---
     void setPlaying(bool on);
+    void setPauseNote(const QString& note);
     void setSpeed(double factor);
     void setSpeechEngine(ISpeechEngine* engine);     // not owned; nullptr = silent
     void setVoiceOn(bool on);
     void stopNarration();                             // silence now (scrubbing, stop)
-    void setSubtitle(const QString& text, const QString& badge = QString());
+    void setSubtitle(const QString& text);
     void setImmersive(bool on, bool fullScreen);
     bool isImmersive() const { return immersive; }
     bool isFullScreen() const { return fullScreenOn; }
     int cameraResetSerial() const { return cameraResets; }
 
     // From the on-screen controls of the full-window view: "prev", "toggle", "next", "exit",
-    // "fullscreen". The page performs them.
+    // "fullscreen", and "pause" when the camera is moved during Play. The page performs them.
     Q_INVOKABLE void command(const QString& name) { emit commandRequested(name); }
 
     SceneModel* primaryLayer() { return &primary; }
@@ -113,6 +115,7 @@ public:
     BoxModel* boxList() { return &boxes; }
     double speed() const { return animator.speed(); }
     bool isPlaying() const { return playing; }
+    QString pauseNote() const { return pauseText; }
     QString message() const { return messageText; }
     QVector3D sceneCenter() const { return (sceneMin + sceneMax) / 2; }
     QVector3D sceneExtent() const { return sceneMax - sceneMin; }
@@ -120,7 +123,6 @@ public:
     QVector3D focusCenter() const { return (focusMin + focusMax) / 2; }
     QVector3D focusExtent() const { return focusMax - focusMin; }
     QString subtitle() const { return subtitleText; }
-    QString subtitleBadge() const { return badgeText; }
     QString word() const { return wordText; }
     bool isWordVisible() const { return wordShown; }
     int wordIndex() const { return wordRead; }
@@ -141,6 +143,7 @@ signals:
     void traceFinished();       // the verdict of the word has been shown and said
     void speedChanged();
     void playingChanged();
+    void pauseNoteChanged();
     void messageChanged();
     void boundsChanged();
     void focusChanged();
@@ -177,7 +180,7 @@ private:
     QVector3D sceneMin, sceneMax;
     QVector3D focusMin{1, 1, 1}, focusMax{-1, -1, -1};
     QString subtitleText;
-    QString badgeText;
+    QString pauseText;
 
     ISpeechEngine* speech = nullptr;
     bool voiceOn = true;

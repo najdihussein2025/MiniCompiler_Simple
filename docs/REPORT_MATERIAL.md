@@ -150,7 +150,7 @@ is used throughout.
 ```
 algorithms (unchanged) ─► AlgorithmStep + StepDetail ─► ExplanationBuilder (core, tested)
         ─► StepAnimator / ExplainerController / SceneModel (C++) ─► QML scene (Qt Quick 3D)
-ExplainerPanel ─► SpeechEngine (Windows voices or Piper), AiExplainer (optional Ollama)
+ExplainerPanel ─► SpeechEngine (Windows voices or Piper)
 ```
 
 The algorithms were not changed. Each recorded step now also carries a `StepDetail` record with
@@ -173,9 +173,6 @@ reach q7. The ε-closure adds q1, q2, q3, q4, q5 and q9, giving {q1, q2, q3, q4,
 new state D2." and "After 'aa' we are in D1. D1 has no transition on 'c', so the automaton gets
 stuck. 'c' isn't in the alphabet {a, b}." The sentence is shown as a subtitle and in the
 Algorithm Steps panel, and read aloud by the offline Windows voices (QTextToSpeech, SAPI).
-The optional "Ask why" box sends a question with the same facts to a local Ollama model, whose
-system prompt allows only those facts and at most two sentences; its answers are labelled "AI
-rephrased", and on any error, timeout or missing server the template sentence is shown instead.
 
 ### Testing
 
@@ -186,8 +183,8 @@ construction and the Moore merge, and the verdicts of an accepted word (`aabb`, 
 word stuck on a symbol outside the alphabet (`aacc`, stuck at index 2 in D1) and a word ending
 in a non-accepting state (`aab`); the other regexes cover a word stuck on a symbol of the
 alphabet, a word stuck before reading anything, and the empty word. The 3D scene was checked by
-eye, in the app and with the `--explainer-snapshot` command. Not verified: a real Ollama answer
-(Ollama was not installed), a real Piper voice (no voice model), and a sustained 60 fps.
+eye, in the app and with the `--explainer-snapshot` command. Not verified: a real Piper voice
+(no voice model) and a sustained 60 fps.
 
 ### AI-assistance notes
 
@@ -195,5 +192,4 @@ The 3D explainer was implemented with Claude Code (Anthropic) as a coding assist
 the author's written specification. The author specified the requirements, approved the
 installs (the Qt add-on modules qtquick3d, qtshadertools, qtspeech and qtmultimedia) and
 reviewed the results. The algorithms were not changed; they only record extra facts. All
-narration is template-based and unit-tested, and the optional language model only rephrases
-from the facts it is given and is clearly labelled.
+narration is template-based and unit-tested.

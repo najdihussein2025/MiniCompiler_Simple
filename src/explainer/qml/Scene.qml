@@ -286,6 +286,7 @@ Item {
             lastY = event.y
         }
         onPositionChanged: (event) => {
+            root.pauseForCamera()
             root.yaw -= (event.x - lastX) * 0.3
             root.pitch = Math.max(-75, Math.min(75, root.pitch - (event.y - lastY) * 0.3))
             lastX = event.x
@@ -298,10 +299,17 @@ Item {
             resumeDrift.restart()
         }
         onWheel: (event) => {
+            root.pauseForCamera()
             root.zoom = Math.max(0.25, Math.min(4, root.zoom * Math.pow(0.9985, event.angleDelta.y)))
             root.interacting = true
             resumeDrift.restart()
         }
+    }
+
+    // Moving the camera (orbit or zoom) during Play pauses it; only Play resumes.
+    function pauseForCamera() {
+        if (controller.playing)
+            controller.command("pause")
     }
 
     // Entering the full view: zoom and orbit go back to automatic, so the camera can follow.
@@ -345,12 +353,38 @@ Item {
         anchors.margins: 14
         spacing: 6
         ControlButton { text: qsTr("⏮  Prev"); command: "prev" }
+        ControlButton { text: qsTr("Next  ⏭"); command: "next" }
+    }
+    // Play / Pause (also Space), bottom centre above the subtitle, with why it is paused.
+    Column {
+        visible: root.controller.immersive
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: subtitleBox.visible ? subtitleBox.height + 42 : 30
+        spacing: 8
+        Rectangle {
+            visible: root.controller.pauseNote.length > 0 && !root.controller.playing
+            anchors.horizontalCenter: parent.horizontalCenter
+            width: pauseLabel.implicitWidth + 20
+            height: pauseLabel.implicitHeight + 8
+            radius: height / 2
+            color: "#cc111a2b"
+            border.color: "#f59e0b"
+            Text {
+                id: pauseLabel
+                anchors.centerIn: parent
+                text: root.controller.pauseNote
+                color: "#fcd34d"
+                font.pixelSize: 12
+                font.bold: true
+            }
+        }
         ControlButton {
+            anchors.horizontalCenter: parent.horizontalCenter
             text: root.controller.playing ? qsTr("❚❚  Pause") : qsTr("▶  Play")
             command: "toggle"
             accent: true
         }
-        ControlButton { text: qsTr("Next  ⏭"); command: "next" }
     }
     Row {
         visible: root.controller.immersive
@@ -445,25 +479,6 @@ Item {
             wrapMode: Text.WordWrap
             horizontalAlignment: Text.AlignHCenter
             font.pixelSize: Math.max(14, Math.min(22, root.height / 30))
-        }
-        Rectangle {
-            visible: root.controller.subtitleBadge.length > 0
-            anchors.right: parent.right
-            anchors.bottom: parent.top
-            anchors.bottomMargin: 4
-            width: badgeText.implicitWidth + 14
-            height: badgeText.implicitHeight + 6
-            radius: height / 2
-            color: "#3b2a6b"
-            border.color: "#a68bff"
-            Text {
-                id: badgeText
-                anchors.centerIn: parent
-                text: root.controller.subtitleBadge
-                color: "#e4dcff"
-                font.pixelSize: 11
-                font.bold: true
-            }
         }
     }
 

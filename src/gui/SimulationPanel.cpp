@@ -2,13 +2,12 @@
 // Replays one path of a test word arrow by arrow: tape, the path so far, then Accepted / Rejected.
 #include "SimulationPanel.h"
 
-#include "Theme.h"
-
+#include <QFontMetrics>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPlainTextEdit>
 #include <QPushButton>
-#include <QScrollArea>
 #include <QScrollBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -18,6 +17,30 @@
 namespace {
 
 const int REPLAY_INTERVAL_MS = 1800;   // one arrow of the path
+const int TRACE_LINES = 4;             // the path box shows this many lines, then scrolls
+
+const QColor TEXT_SECONDARY("#64748B");
+const QColor TAPE_IDLE("#F8FAFC");
+const QColor ACCENT("#2563EB");
+const QColor ACCENT_DARK("#1E40AF");
+const QColor ACCENT_SOFT("#DBEAFE");
+const QColor REJECTED("#DC2626");
+
+QFont uiFont(qreal points, QFont::Weight weight = QFont::Normal)
+{
+    QFont font(QStringLiteral("Segoe UI"));
+    font.setPointSizeF(points);
+    font.setWeight(weight);
+    return font;
+}
+
+QFont monoFont(qreal points)
+{
+    QFont font(QStringLiteral("Consolas"));
+    font.setStyleHint(QFont::Monospace);
+    font.setPointSizeF(points);
+    return font;
+}
 
 // One character of the word drawn as a cell of a tape. The plain space after each cell lets
 // a long tape wrap onto the next line.
@@ -27,6 +50,27 @@ QString tapeCell(const QString& text, const QColor& colour, const QColor& backgr
         .arg(colour.name(), background.name(), text.toHtmlEscaped());
 }
 
+// Widget-local style: the card itself, its title, the input row, the trace box and the pill.
+const char* const CARD_STYLE =
+    "#simulationCard { background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 10px; }"
+    "#simulationTitle { color: #64748B; background: transparent; border: none; }"
+    "#simulationInput { background: #FFFFFF; color: #0F172A; border: 1px solid #E5E7EB;"
+    "  border-radius: 8px; padding: 0 10px; }"
+    "#simulationInput:focus { border: 1px solid #2563EB; }"
+    "#simulationRun { background: #2563EB; color: #FFFFFF; border: none; border-radius: 8px;"
+    "  padding: 0 16px; }"
+    "#simulationRun:hover { background: #1D4ED8; }"
+    "#simulationRun:pressed { background: #1E40AF; }"
+    "#simulationRun:disabled { background: #93C5FD; }"
+    "#simulationTape { background: transparent; border: none; }"
+    "#simulationTrace { background: #F8FAFC; color: #0F172A; border: 1px solid #E5E7EB;"
+    "  border-radius: 8px; padding: 2px 4px; }"
+    "#simulationReason { color: #64748B; background: transparent; border: none; }"
+    "QLabel[verdict=\"ok\"] { background: #DCFCE7; color: #16A34A; border: none;"
+    "  border-radius: 12px; padding: 3px 12px; }"
+    "QLabel[verdict=\"bad\"] { background: #FEE2E2; color: #DC2626; border: none;"
+    "  border-radius: 12px; padding: 3px 12px; }";
+
 }   // namespace
 
 SimulationPanel::SimulationPanel(QWidget* parent)
@@ -34,48 +78,87 @@ SimulationPanel::SimulationPanel(QWidget* parent)
       wordEdit(new QLineEdit),
       runButton(new QPushButton(tr("Run"))),
       tapeLabel(new QLabel),
-      pathLabel(new QLabel),
-      pathScroll(new QScrollArea),
+      pathTrace(new QPlainTextEdit),
       verdictLabel(new QLabel),
+      reasonLabel(new QLabel),
       replayTimer(new QTimer(this))
 {
-    setProperty("role", "card");
+    // A card of its own: white, 1px border, radius 10, padding 16; compact, never stretched.
+    setObjectName(QStringLiteral("simulationCard"));
+    setAttribute(Qt::WA_StyledBackground, true);
+    setStyleSheet(QString::fromLatin1(CARD_STYLE));
+    setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
     auto* caption = new QLabel(tr("TEST A WORD"));
-    caption->setProperty("role", "status");
+    caption->setObjectName(QStringLiteral("simulationTitle"));
+    QFont captionFont = uiFont(9, QFont::DemiBold);
+    captionFont.setLetterSpacing(QFont::AbsoluteSpacing, 0.6);
+    caption->setFont(captionFont);
+
+    wordEdit->setObjectName(QStringLiteral("simulationInput"));
+    wordEdit->setFont(uiFont(10));
     wordEdit->setPlaceholderText(tr("e.g. aabb (empty = ε)"));
-    wordEdit->setFont(Theme::codeFont(10));
+    wordEdit->setFixedHeight(32);
+    runButton->setObjectName(QStringLiteral("simulationRun"));
+    runButton->setFont(uiFont(10, QFont::DemiBold));
+    runButton->setFixedHeight(32);
+    runButton->setCursor(Qt::PointingHandCursor);
     auto* inputRow = new QHBoxLayout;
+    inputRow->setSpacing(8);
     inputRow->addWidget(wordEdit, 1);
     inputRow->addWidget(runButton);
 
-    tapeLabel->setFont(Theme::codeFont(13));
+    // The symbols of the word, drawn as chips of a tape.
+    tapeLabel->setObjectName(QStringLiteral("simulationTape"));
+    tapeLabel->setFont(uiFont(11, QFont::DemiBold));
     tapeLabel->setTextFormat(Qt::RichText);
     tapeLabel->setWordWrap(true);
-    pathLabel->setFont(Theme::codeFont(10));
-    pathLabel->setWordWrap(true);
-    pathLabel->setAlignment(Qt::AlignTop | Qt::AlignLeft);
-    pathScroll->setWidget(pathLabel);
-    pathScroll->setWidgetResizable(true);
-    pathScroll->setFrameShape(QFrame::NoFrame);
-    pathScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    pathScroll->setFixedHeight(110);
-    verdictLabel->setFont(Theme::uiFont(11, QFont::DemiBold));
-    verdictLabel->setWordWrap(true);
+
+    // The path so far, in monospace: wraps, at most four lines, then scrolls inside its box.
+    pathTrace->setObjectName(QStringLiteral("simulationTrace"));
+    pathTrace->setReadOnly(true);
+    pathTrace->setFont(monoFont(9.5));
+    pathTrace->setLineWrapMode(QPlainTextEdit::WidgetWidth);
+    pathTrace->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    pathTrace->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    pathTrace->setFocusPolicy(Qt::NoFocus);
+    pathTrace->setFixedHeight(TRACE_LINES * QFontMetrics(pathTrace->font()).lineSpacing() + 18);
+
+    // The verdict: a pill, and one short reason line under it.
+    verdictLabel->setFont(uiFont(10, QFont::DemiBold));
+    verdictLabel->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    reasonLabel->setObjectName(QStringLiteral("simulationReason"));
+    reasonLabel->setFont(uiFont(9));
+    reasonLabel->setWordWrap(true);
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(16, 14, 16, 16);
+    layout->setContentsMargins(16, 16, 16, 16);
     layout->setSpacing(8);
     layout->addWidget(caption);
     layout->addLayout(inputRow);
     layout->addWidget(tapeLabel);
-    layout->addWidget(pathScroll);
-    layout->addWidget(verdictLabel);
+    layout->addWidget(pathTrace);
+    layout->addWidget(verdictLabel, 0, Qt::AlignLeft);
+    layout->addWidget(reasonLabel);
+    hideResult();
 
     replayTimer->setInterval(REPLAY_INTERVAL_MS);
     connect(replayTimer, &QTimer::timeout, this, &SimulationPanel::advance);
     connect(runButton, &QPushButton::clicked, this, &SimulationPanel::run);
     connect(wordEdit, &QLineEdit::returnPressed, this, &SimulationPanel::run);
+}
+
+// Tape, path and verdict appear only after a run.
+void SimulationPanel::hideResult()
+{
+    tapeLabel->clear();
+    pathTrace->clear();
+    verdictLabel->clear();
+    reasonLabel->clear();
+    tapeLabel->hide();
+    pathTrace->hide();
+    verdictLabel->hide();
+    reasonLabel->hide();
 }
 
 void SimulationPanel::setAutomaton(const Automaton& newAutomaton)
@@ -118,9 +201,9 @@ void SimulationPanel::clearResult()
     result = SimulationResult();
     word.clear();
     path.clear();
-    tapeLabel->clear();
-    pathLabel->clear();
-    verdictLabel->clear();
+    shown = 0;
+    consumed = 0;
+    hideResult();
 }
 
 void SimulationPanel::run()
@@ -133,7 +216,10 @@ void SimulationPanel::run()
     findPath();
     shown = 0;
     consumed = 0;
-    verdictLabel->clear();
+    verdictLabel->hide();
+    reasonLabel->hide();
+    tapeLabel->show();
+    pathTrace->show();
     emit replayPrepared(word, path, result);
     showPosition();
     if (!path.empty() && !manualPacing)
@@ -190,9 +276,9 @@ void SimulationPanel::showPosition()
     QString text = name(automaton.startState);
     for (int i = 0; i < shown; ++i)
         text += QStringLiteral(" -%1-> %2").arg(path[i].symbol, name(path[i].to));
-    pathLabel->setText(text);
-    QTimer::singleShot(0, pathScroll, [this] {
-        pathScroll->verticalScrollBar()->setValue(pathScroll->verticalScrollBar()->maximum());
+    pathTrace->setPlainText(text);
+    QTimer::singleShot(0, pathTrace, [this] {
+        pathTrace->verticalScrollBar()->setValue(pathTrace->verticalScrollBar()->maximum());
     });
 
     if (shown == 0)
@@ -207,9 +293,16 @@ void SimulationPanel::showPosition()
         reason = reason.mid(reason.indexOf(':') + 1).trimmed();
         if (!result.accepted && automaton.kind == AutomatonKind::NFA)
             reason += tr(" — no path of the NFA reaches an accepting state; this is the longest one");
-        verdictLabel->setText((result.accepted ? tr("Accepted") : tr("Rejected")) + " — " + reason);
-        verdictLabel->setStyleSheet(QStringLiteral("color: %1;")
-                                        .arg((result.accepted ? Theme::success : Theme::error).name()));
+        // A glyph as well as the colour, so the verdict does not rely on colour alone.
+        verdictLabel->setText(result.accepted ? QStringLiteral("✓  ") + tr("Accepted")
+                                              : QStringLiteral("✕  ") + tr("Rejected"));
+        verdictLabel->setProperty("verdict", result.accepted ? "ok" : "bad");
+        // Re-apply the style sheet so the pill picks up the colours of its new verdict.
+        verdictLabel->setStyleSheet(QString());
+        setStyleSheet(QString::fromLatin1(CARD_STYLE));
+        reasonLabel->setText(reason);
+        reasonLabel->setVisible(!reason.isEmpty());
+        verdictLabel->show();
     }
     tapeLabel->setText(tapeHtml());
 }
@@ -219,18 +312,18 @@ void SimulationPanel::showPosition()
 QString SimulationPanel::tapeHtml() const
 {
     if (word.isEmpty())
-        return tapeCell(QStringLiteral("ε"), Theme::textSecondary, Theme::windowBackground);
+        return tapeCell(QStringLiteral("ε"), TEXT_SECONDARY, TAPE_IDLE);
     const bool finished = shown >= int(path.size());
     QString html;
     for (int i = 0; i < word.size(); ++i) {
         if (i < consumed)
-            html += tapeCell(word[i], Theme::accentDark, Theme::accentSoft);
+            html += tapeCell(word[i], ACCENT_DARK, ACCENT_SOFT);
         else if (i == consumed && finished && !result.accepted)
-            html += tapeCell(word[i], Qt::white, Theme::error);
+            html += tapeCell(word[i], Qt::white, REJECTED);
         else if (i == consumed)
-            html += tapeCell(word[i], Qt::white, Theme::accent);
+            html += tapeCell(word[i], Qt::white, ACCENT);
         else
-            html += tapeCell(word[i], Theme::textSecondary, Theme::windowBackground);
+            html += tapeCell(word[i], TEXT_SECONDARY, TAPE_IDLE);
     }
     return html;
 }

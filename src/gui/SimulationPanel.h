@@ -1,5 +1,5 @@
 // SimulationPanel.h
-// "TEST A WORD" card of the Automata Lab: finds ONE path of the automaton through the word
+// "TEST A WORD" card of the Automata Lab (it draws its own white card): finds ONE path of the automaton through the word
 // (an accepting one if it exists) and replays it live, one arrow at a time, ε-arrows included.
 // With manual pacing (the 3D explainer animates and narrates each move), the replay does not
 // use its timer: the page calls advance() when the current move is over.
@@ -14,8 +14,8 @@
 
 class QLabel;
 class QLineEdit;
+class QPlainTextEdit;
 class QPushButton;
-class QScrollArea;
 class QTimer;
 
 class SimulationPanel : public QFrame {
@@ -51,6 +51,7 @@ private:
     void run();
     void findPath();
     void showPosition();
+    void hideResult();
     QString tapeHtml() const;
     QString name(int stateId) const;
 
@@ -63,10 +64,10 @@ private:
 
     QLineEdit* wordEdit;
     QPushButton* runButton;
-    QLabel* tapeLabel;
-    QLabel* pathLabel;
-    QScrollArea* pathScroll;       // a long word scrolls here instead of stretching the page
-    QLabel* verdictLabel;
+    QLabel* tapeLabel;             // the symbol chips (shown only after a run)
+    QPlainTextEdit* pathTrace;     // the path so far: four lines at most, then it scrolls
+    QLabel* verdictLabel;          // the "Accepted" / "Rejected" pill
+    QLabel* reasonLabel;           // one short line under the pill
     QTimer* replayTimer;
     bool manualPacing = false;
 };

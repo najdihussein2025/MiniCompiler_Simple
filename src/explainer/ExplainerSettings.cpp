@@ -31,19 +31,10 @@ ExplainerSettings ExplainerSettings::load()
     settings.beginGroup(GROUP);
     result.voiceOn = settings.value("voiceOn", defaults.voiceOn).toBool();
     result.voice = settings.value("voice", defaults.voice).toString();
-    result.rate = qBound(-1.0, settings.value("rate", defaults.rate).toDouble(), 1.0);
     result.speed = validSpeed(settings.value("speed", defaults.speed).toDouble());
-    result.aiEnabled = settings.value("aiEnabled", defaults.aiEnabled).toBool();
-    result.ollamaUrl = settings.value("ollamaUrl", defaults.ollamaUrl).toString().trimmed();
-    result.ollamaModel = settings.value("ollamaModel", defaults.ollamaModel).toString().trimmed();
     result.piperExe = settings.value("piperExe", defaults.piperExe).toString();
     result.piperModel = settings.value("piperModel", defaults.piperModel).toString();
     settings.endGroup();
-
-    if (result.ollamaUrl.isEmpty())
-        result.ollamaUrl = defaults.ollamaUrl;
-    if (result.ollamaModel.isEmpty())
-        result.ollamaModel = defaults.ollamaModel;
     return result;
 }
 
@@ -53,11 +44,7 @@ void ExplainerSettings::save() const
     settings.beginGroup(GROUP);
     settings.setValue("voiceOn", voiceOn);
     settings.setValue("voice", voice);
-    settings.setValue("rate", rate);
     settings.setValue("speed", speed);
-    settings.setValue("aiEnabled", aiEnabled);
-    settings.setValue("ollamaUrl", ollamaUrl);
-    settings.setValue("ollamaModel", ollamaModel);
     settings.setValue("piperExe", piperExe);
     settings.setValue("piperModel", piperModel);
     settings.endGroup();

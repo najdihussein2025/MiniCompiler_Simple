@@ -153,9 +153,8 @@ zooms onto each step, new states and arrows pop in, `move(T, a)` and the ε-clos
 with particles and light, and Moore's groups split apart and merge. **Test a word** sends a
 token along the path and ends with ACCEPTED or REJECTED. Every step, move and verdict gets one
 or two sentences written from the step's facts (`ExplanationBuilder`, tested in `core_tests`),
-shown as a subtitle and read aloud by the offline Windows voices (**NARRATION** card: voice,
-rate, speed 0.5× / 1× / 2×, Cinematic mode, Settings). An optional **Ask why** box rephrases
-an answer with a local Ollama model; without it the app works fully offline.
+shown as a subtitle and read aloud by the offline Windows voices (**NARRATION** card: Voice +
+voice picker, Speed 0.5× / 1× / 2×, Cinematic mode). Everything works fully offline.
 
 It is built with `.\run.ps1` like the rest. It needs the Qt modules Quick, QuickWidgets,
 Quick3D and TextToSpeech (CMake option `ENABLE_3D_EXPLAINER`, ON by default). When they are

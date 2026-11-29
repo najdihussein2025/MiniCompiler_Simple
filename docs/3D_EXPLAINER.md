@@ -82,9 +82,9 @@ The **NARRATION** card in the side column has:
 
 - **Voice** on/off. When the voice is off, playback waits a reading time for each sentence
   instead of waiting for the voice.
-- a voice picker (the installed offline Windows voices) and the speech **rate**;
+- a voice picker (the installed offline Windows voices);
 - the playback **speed**: 0.5×, 1× or 2×;
-- **Cinematic mode** and **Settings** buttons.
+- the **Cinematic mode** button.
 
 ### Cinematic mode
 
@@ -94,31 +94,22 @@ and the main window's tabs. Keys: **Esc** exits (everything comes back), **Space
 pauses, **←** / **→** go to the previous / next step. (The 3D view stays in the main window: in
 Qt 6.8, moving a QQuickWidget to another top-level window made the app hang.)
 
-### Ask why (optional, needs Ollama)
-
-The **ASK WHY** card lets you type a question about the current step or verdict. The question is
-sent, together with the facts of the step and its template sentence, to a local Ollama server.
-
-- Request: `POST <url>/api/chat` with model `qwen-automata` by default, `stream: false`,
-  `think: false`, temperature 0.3. The system prompt says to use only the given facts, never to
-  invent states, symbols or transitions, and to answer in at most 2 sentences.
-- Any `<think>…</think>` block in the reply is removed.
-- The request is asynchronous (`QNetworkAccessManager`) with a 20 s timeout. On **any** error
-  (no server, timeout, unusable reply) the card silently shows the template sentence instead.
-- The card is hidden when Ollama does not answer `GET <url>/api/tags` within 2 s.
-- Answers that come from the model are marked **AI rephrased**.
+- A **Play / Pause** button sits at the bottom centre, above the subtitle. Pause stops the
+  animation and the voice at once; Play replays the current step from its start.
+- Orbiting or zooming the camera during Play pauses it, with a "Paused: the camera was moved"
+  label. It stays paused until Play is pressed.
+- The voice always speaks at the normal rate (QTextToSpeech rate 0.0). The Speed buttons change
+  only the animation; each step still waits for its sentence to finish before moving on.
 
 ### Settings
 
-**Settings** (in the NARRATION card) opens a dialog with:
+An optional Piper voice is read from the saved settings: the path of `piper.exe` (key
+`piperExe`) and of an `.onnx` voice model (key `piperModel`). Piper is used only when both files
+exist; otherwise the Windows voices are used.
 
-- Ollama on/off, its URL (default `http://localhost:11434`) and the model name;
-- an optional Piper voice: the path of `piper.exe` and of an `.onnx` voice model. Piper is used
-  only when both files exist; otherwise the Windows voices are used.
-
-All explainer settings (voice, rate, speed, Ollama, Piper) are stored with
-`QSettings("CompilerStudio", "Compiler Studio")`, group `explainer`. With the defaults and no
-Ollama the app works fully, with no AI and no network.
+All explainer settings (voice, speed, Piper) are stored with
+`QSettings("CompilerStudio", "Compiler Studio")`, group `explainer`. Every explanation is the
+built-in template sentence, so the app works fully offline.
 
 ## Colour language
 
@@ -145,7 +136,7 @@ StepAnimator ─► SceneModel ×2, ParticleModel, BoxModel     (C++, src/explai
         ▼
 Scene.qml + StateNode / EdgeTube / ParticleDot / SnapBox     (QML module MiniCompiler.Explainer)
 
-ExplainerPanel ─► SpeechEngine (QtSpeechEngine | PiperSpeechEngine), AiExplainer (Ollama)
+ExplainerPanel ─► SpeechEngine (QtSpeechEngine | PiperSpeechEngine)
 ```
 
 - **Step records.** Each `AlgorithmStep` now carries a `StepDetail` (`src/core/automata/AlgorithmStep.h`):
@@ -178,10 +169,8 @@ ExplainerPanel ─► SpeechEngine (QtSpeechEngine | PiperSpeechEngine), AiExpla
   engine named explicitly (offline Windows voices); `PiperSpeechEngine` runs `piper.exe` and plays
   the WAV it writes. `createSpeechEngine()` picks Piper only when both of its files exist. Each
   engine emits `finished()` exactly once per sentence, also after an error.
-- **`AiExplainer`**: the optional Ask why client described above. It always ends with
-  `answered(text, fromAi)`: the model's text, or the template sentence on any error.
-- **`ExplainerPanel`** builds the NARRATION and ASK WHY cards and owns the settings, the speech
-  engine and the AI client. **`Explainer3DView`** is the `QQuickWidget` that loads `Scene.qml`.
+- **`ExplainerPanel`** builds the NARRATION card and owns the settings and the speech engine.
+  **`Explainer3DView`** is the `QQuickWidget` that loads `Scene.qml`.
 
 ### A Qt 6.8.3 workaround
 
@@ -193,7 +182,7 @@ hang.
 ## Build and deployment
 
 - CMake option **`ENABLE_3D_EXPLAINER`** (ON by default). It needs the Qt modules Quick,
-  QuickWidgets, Quick3D and TextToSpeech (plus Network and Multimedia). If one of the first four
+  QuickWidgets, Quick3D and TextToSpeech (plus Multimedia). If one of the first four
   is missing, the option switches itself off for that configure with a warning, and the
   Automata Lab keeps its 2D view. Installing the modules later and configuring again is enough.
   `-DENABLE_3D_EXPLAINER=OFF` turns it off on purpose.
@@ -242,8 +231,6 @@ The 3D scene itself is checked by eye, with the snapshot command and in the app.
 
 ## Known limitations / not verified
 
-- A real Ollama answer was not seen: Ollama was not installed or running on the development
-  PC, so Ask why was not tried against a real model.
 - A real Piper voice was not heard: no Piper model was available. Only the Windows voices were
   used.
 - A sustained 60 fps was not measured.
@@ -254,8 +241,7 @@ The feature was implemented with Claude Code (Anthropic) as a coding assistant, 
 student's written specification. The student specified the requirements, approved the
 installs (the Qt add-on modules) and reviewed the results. The algorithms (Thompson, subset
 construction, Moore) were not changed; they only record extra facts. All narration is
-template-based and unit-tested. The optional language model only rephrases from the facts it
-is given, and its answers are labelled "AI rephrased".
+template-based and unit-tested.
 
 ## Screenshots to retake
 
@@ -282,6 +268,4 @@ toggle and the side column has a NARRATION card. Retake those, and add:
    capture while a step is animating (table folded away, subtitle visible, ▸ line in the
    Algorithm Steps panel).
 8. **Cinematic mode** (manual): press Cinematic mode during Play and capture the full screen.
-9. **NARRATION card** (manual): the side column with Voice, the voice picker, rate and speed.
-10. **Ask why card** (manual, needs Ollama running with the model): ask a question on a subset
-    step and capture the answer with its "AI rephrased" badge.
+9. **NARRATION card** (manual): the side column with Voice, the voice picker, speed and Cinematic mode.

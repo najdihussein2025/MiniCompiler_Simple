@@ -86,9 +86,10 @@ void QtSpeechEngine::setVoice(const QString& voiceName)
     }
 }
 
-void QtSpeechEngine::setRate(double rate)
+// The narration always speaks at the normal rate: the playback speed only changes the
+// animation. say() resets the rate to 0.0 before every sentence, so this is ignored.
+void QtSpeechEngine::setRate(double)
 {
-    tts->setRate(std::clamp(rate, -1.0, 1.0));
 }
 
 void QtSpeechEngine::say(const QString& text)
@@ -107,6 +108,7 @@ void QtSpeechEngine::say(const QString& text)
         return;
     }
 
+    tts->setRate(0.0);   // normal speed, whatever the voice or an earlier call left behind
     // No stop() first: QTextToSpeech::say() already purges the sentence being spoken (see
     // silence() for why stop() is avoided). The purged sentence still reports Ready, before this
     // one reports Speaking, which is why onStateChanged() waits for Speaking first.

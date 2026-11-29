@@ -114,11 +114,11 @@ if(Qt6_FOUND)
             QML_FILES ${EXPLAINER_QML}
             RESOURCES ${EXPLAINER_SHADERS})
         target_compile_definitions(CompilerStudio PRIVATE HAS_3D_EXPLAINER)
-        # Network: the optional "Ask why" box (local Ollama). Multimedia: plays the WAV files of
-        # the optional Piper voice (QtTextToSpeech already needs Multimedia).
-        find_package(Qt6 COMPONENTS Network Multimedia REQUIRED)
+        # Multimedia: plays the WAV files of the optional Piper voice (QtTextToSpeech already
+        # needs Multimedia).
+        find_package(Qt6 COMPONENTS Multimedia REQUIRED)
         target_link_libraries(CompilerStudio PRIVATE
-            Qt6::Quick Qt6::QuickWidgets Qt6::Quick3D Qt6::TextToSpeech Qt6::Network Qt6::Multimedia)
+            Qt6::Quick Qt6::QuickWidgets Qt6::Quick3D Qt6::TextToSpeech Qt6::Multimedia)
     else()
         message(STATUS "3D explainer: OFF (the Automata Lab uses its 2D view)")
     endif()

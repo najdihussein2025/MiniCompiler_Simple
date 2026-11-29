@@ -112,7 +112,11 @@ AutomatonView::AutomatonView(QWidget* parent) : DiagramView(parent)
     // automaton therefore starts at a readable zoom next to its start state; the view follows
     // the highlighted states, and Fit shows the whole automaton.
     setReadableZoom(READABLE_SCALE, START_SCALE);
-    showPlaceholder(tr("No automaton to show"));
+    // White canvas without a frame of its own: the page draws the card around it.
+    setFrameShape(QFrame::NoFrame);
+    setStyleSheet(QStringLiteral("AutomatonView { background: #FFFFFF; border: none; }"));
+    diagramScene()->setBackgroundBrush(QColor("#FFFFFF"));
+    showEmptyState();
 
     // The halos of the highlighted states grow and fade a little, again and again.
     pulse = new QVariantAnimation(this);
@@ -148,6 +152,11 @@ void AutomatonView::stopAnimations()
 
 // The highlighted state if there is one, otherwise the start state near the left edge, so the
 // window shows what comes after it.
+void AutomatonView::setFitAlways(bool on)
+{
+    setReadableZoom(on ? 0.0 : READABLE_SCALE, START_SCALE);   // applied by the next drawing
+}
+
 QPointF AutomatonView::startingPoint() const
 {
     if (focusState >= 0 && focusState < int(centres.size()))
@@ -169,7 +178,54 @@ void AutomatonView::clear()
     shapes.clear();
     centres.clear();
     sizes.clear();
-    showPlaceholder(tr("No automaton to show"));
+    showEmptyState();
+}
+
+void AutomatonView::showEmptyState()
+{
+    QGraphicsScene* scene = diagramScene();
+    scene->clear();
+    const QColor hint("#94A3B8");
+    auto* arrow = scene->addSimpleText(QStringLiteral("↑"), Theme::diagramFont(22));
+    arrow->setBrush(hint);
+    auto* text = scene->addSimpleText(tr("Type a regex and press Build"), Theme::diagramFont(14));
+    text->setBrush(hint);
+    centreText(arrow, QPointF(0, -16));
+    centreText(text, QPointF(0, 16));
+    finishDrawing();
+}
+
+void AutomatonView::zoomAroundCentre(bool in)
+{
+    // Buttons sit outside the view, so zoom around its centre rather than under the mouse.
+    const ViewportAnchor anchor = transformationAnchor();
+    setTransformationAnchor(QGraphicsView::AnchorViewCenter);
+    const qreal before = transform().m11();
+    if (in)
+        DiagramView::zoomIn();
+    else
+        DiagramView::zoomOut();
+    // DiagramView steps by 1.2; top it up to 1.25 unless the zoom limit was hit.
+    const qreal step = transform().m11() / before;
+    const qreal wanted = in ? 1.25 : 1.0 / 1.25;
+    if (qAbs(step - (in ? 1.2 : 1.0 / 1.2)) < 1e-6)
+        scale(wanted / step, wanted / step);
+    setTransformationAnchor(anchor);
+}
+
+void AutomatonView::zoomIn()
+{
+    zoomAroundCentre(true);
+}
+
+void AutomatonView::zoomOut()
+{
+    zoomAroundCentre(false);
+}
+
+void AutomatonView::fitToView()
+{
+    fitAll();
 }
 
 void AutomatonView::showAutomaton(const Automaton& newAutomaton, const std::set<int>& appearing)

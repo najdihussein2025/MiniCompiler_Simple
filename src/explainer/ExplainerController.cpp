@@ -152,12 +152,11 @@ void ExplainerController::stopNarration()
     waitingAnimation = waitingSpeech = false;
 }
 
-void ExplainerController::setSubtitle(const QString& text, const QString& badge)
+void ExplainerController::setSubtitle(const QString& text)
 {
-    if (text == subtitleText && badge == badgeText)
+    if (text == subtitleText)
         return;
     subtitleText = text;
-    badgeText = badge;
     emit subtitleChanged();
 }
 
@@ -169,6 +168,14 @@ void ExplainerController::setPlaying(bool on)
     emit playingChanged();
 }
 
+void ExplainerController::setPauseNote(const QString& note)
+{
+    if (note == pauseText)
+        return;
+    pauseText = note;
+    emit pauseNoteChanged();
+}
+
 void ExplainerController::setImmersive(bool on, bool fullScreen)
 {
     if (on == immersive && fullScreen == fullScreenOn)
@@ -178,6 +185,8 @@ void ExplainerController::setImmersive(bool on, bool fullScreen)
     immersive = on;
     fullScreenOn = on && fullScreen;
     emit immersiveChanged();
+    if (!on)
+        setPauseNote(QString());
 }
 
 void ExplainerController::setSpeed(double factor)

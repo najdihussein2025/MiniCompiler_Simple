@@ -1,40 +1,22 @@
 // ExplainerPanel.cpp
+// Builds the Speed segmented control and the voice toggle + voice menu, and the speech engine.
 #include "ExplainerPanel.h"
 
-#include "AiExplainer.h"
 #include "ExplainerController.h"
-#include "ExplainerSettingsDialog.h"
 #include "SpeechEngine.h"
 
+#include <QAction>
+#include <QActionGroup>
 #include <QButtonGroup>
-#include <QCheckBox>
-#include <QComboBox>
-#include <QFrame>
 #include <QHBoxLayout>
-#include <QLabel>
-#include <QLineEdit>
+#include <QMenu>
 #include <QPushButton>
-#include <QSignalBlocker>
-#include <QSlider>
-#include <QVBoxLayout>
+#include <QToolButton>
 
 namespace {
 
 const double SPEEDS[] = {0.5, 1.0, 2.0};
-
-QFrame* makeCard()
-{
-    auto* card = new QFrame;
-    card->setProperty("role", "card");
-    return card;
-}
-
-QLabel* caption(const QString& text)
-{
-    auto* label = new QLabel(text);
-    label->setProperty("role", "status");
-    return label;
-}
+const char* const SEGMENT_POSITIONS[] = {"first", "middle", "last"};
 
 }   // namespace
 
@@ -42,90 +24,26 @@ ExplainerPanel::ExplainerPanel(ExplainerController* explainer, QWidget* parent)
     : QWidget(parent),
       controller(explainer),
       settings(ExplainerSettings::load()),
-      ai(new AiExplainer(this)),
-      voiceBox(new QCheckBox(tr("Voice"))),
-      voiceCombo(new QComboBox),
-      rateSlider(new QSlider(Qt::Horizontal)),
-      speedButtons(new QButtonGroup(this)),
-      askCard(nullptr),
-      questionEdit(new QLineEdit),
-      askButton(new QPushButton(tr("Ask"))),
-      answerLabel(new QLabel),
-      badgeLabel(new QLabel(tr("AI rephrased")))
+      voiceButton(new QToolButton),
+      voiceMenu(new QMenu(this)),
+      speedButtons(new QButtonGroup(this))
 {
-    auto* layout = new QVBoxLayout(this);
+    auto* layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
-    layout->addWidget(createNarrationCard());
-    layout->addWidget(askCard = createAskCard());
+    layout->setSpacing(0);
 
-    applySpeechEngine();
-    controller->setSpeed(settings.speed);
-    controller->setVoiceOn(settings.voiceOn);
-
-    // "Ask why" exists only while a local Ollama answers.
-    askCard->hide();
-    connect(ai, &AiExplainer::availableChanged, askCard, &QWidget::setVisible);
-    connect(ai, &AiExplainer::answered, this, &ExplainerPanel::showAnswer);
-    ai->configure(settings.ollamaUrl, settings.ollamaModel, settings.aiEnabled);
-    ai->checkAvailable();
-}
-
-QFrame* ExplainerPanel::createNarrationCard()
-{
-    QFrame* card = makeCard();
-    auto* settingsButton = new QPushButton(tr("Settings"));
-    settingsButton->setProperty("flat", true);
-    settingsButton->setToolTip(tr("Ollama (Ask why) and the optional Piper voice"));
-    connect(settingsButton, &QPushButton::clicked, this, &ExplainerPanel::openSettings);
-    auto* header = new QHBoxLayout;
-    header->addWidget(caption(tr("NARRATION")));
-    header->addStretch();
-    header->addWidget(settingsButton);
-
-    voiceBox->setChecked(settings.voiceOn);
-    voiceBox->setToolTip(tr("Read every step aloud; playback waits for the voice"));
-    connect(voiceBox, &QCheckBox::toggled, this, [this](bool on) {
-        settings.voiceOn = on;
-        settings.save();
-        controller->setVoiceOn(on);
-        voiceCombo->setEnabled(on);
-    });
-    connect(voiceCombo, &QComboBox::currentTextChanged, this, [this](const QString& name) {
-        if (name.isEmpty() || !engine)
-            return;
-        settings.voice = name;
-        settings.save();
-        engine->setVoice(name);
-    });
-    auto* voiceRow = new QHBoxLayout;
-    voiceRow->addWidget(voiceBox);
-    voiceRow->addWidget(voiceCombo, 1);
-
-    rateSlider->setRange(-10, 10);
-    rateSlider->setValue(int(settings.rate * 10));
-    rateSlider->setToolTip(tr("Speaking rate"));
-    connect(rateSlider, &QSlider::valueChanged, this, [this](int value) {
-        settings.rate = value / 10.0;
-        settings.save();
-        if (engine)
-            engine->setRate(settings.rate);
-    });
-    auto* rateRow = new QHBoxLayout;
-    rateRow->addWidget(new QLabel(tr("Rate")));
-    rateRow->addWidget(rateSlider, 1);
-
-    auto* speedRow = new QHBoxLayout;
-    speedRow->addWidget(new QLabel(tr("Speed")));
-    speedRow->addStretch();
+    // Speed: three joined buttons.
     speedButtons->setExclusive(true);
     for (int i = 0; i < 3; ++i) {
         auto* button = new QPushButton(QStringLiteral("%1×").arg(SPEEDS[i]));
         button->setCheckable(true);
-        button->setProperty("flat", true);
+        button->setProperty("segment", SEGMENT_POSITIONS[i]);
+        button->setMinimumWidth(44);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(tr("Playback speed %1×").arg(SPEEDS[i]));
         button->setChecked(qFuzzyCompare(SPEEDS[i], settings.speed));
         speedButtons->addButton(button, i);
-        speedRow->addWidget(button);
+        layout->addWidget(button);
     }
     connect(speedButtons, &QButtonGroup::idClicked, this, [this](int id) {
         settings.speed = SPEEDS[id];
@@ -134,108 +52,72 @@ QFrame* ExplainerPanel::createNarrationCard()
         emit speedChanged(settings.speed);
     });
 
-    auto* cinematic = new QPushButton(tr("Cinematic mode"));
-    cinematic->setToolTip(tr("Full screen 3D with subtitles. Space: play / pause, ← →: steps, Esc: exit"));
-    connect(cinematic, &QPushButton::clicked, this, &ExplainerPanel::cinematicRequested);
+    // Voice: click toggles it; right-click or a long press opens the voice menu.
+    voiceButton->setProperty("iconButton", true);
+    voiceButton->setFixedSize(32, 32);
+    voiceButton->setCheckable(true);
+    voiceButton->setChecked(settings.voiceOn);
+    voiceButton->setCursor(Qt::PointingHandCursor);
+    voiceButton->setMenu(voiceMenu);
+    voiceButton->setPopupMode(QToolButton::DelayedPopup);   // long press opens the menu
+    voiceButton->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(voiceButton, &QToolButton::customContextMenuRequested, this, [this](const QPoint& at) {
+        voiceMenu->exec(voiceButton->mapToGlobal(at));
+    });
+    connect(voiceButton, &QToolButton::toggled, this, [this](bool on) {
+        settings.voiceOn = on;
+        settings.save();
+        controller->setVoiceOn(on);
+        updateVoiceButton();
+    });
+    layout->addSpacing(8);
+    layout->addWidget(voiceButton);
 
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 14, 16, 16);
-    layout->setSpacing(8);
-    layout->addLayout(header);
-    layout->addLayout(voiceRow);
-    layout->addLayout(rateRow);
-    layout->addLayout(speedRow);
-    layout->addWidget(cinematic);
-    return card;
+    applySpeechEngine();
+    controller->setSpeed(settings.speed);
+    controller->setVoiceOn(settings.voiceOn);
 }
 
-QFrame* ExplainerPanel::createAskCard()
-{
-    QFrame* card = makeCard();
-    questionEdit->setPlaceholderText(tr("Why did this happen?"));
-    connect(questionEdit, &QLineEdit::returnPressed, this, &ExplainerPanel::ask);
-    connect(askButton, &QPushButton::clicked, this, &ExplainerPanel::ask);
-    auto* row = new QHBoxLayout;
-    row->addWidget(questionEdit, 1);
-    row->addWidget(askButton);
-
-    answerLabel->setWordWrap(true);
-    answerLabel->setProperty("role", "subtitle");
-    badgeLabel->setStyleSheet(QStringLiteral("color: #5b3fd1; background: #ece6ff; border-radius: 8px; "
-                                             "padding: 1px 8px; font-size: 8.5pt; font-weight: 600;"));
-    badgeLabel->hide();
-    auto* badgeRow = new QHBoxLayout;
-    badgeRow->addWidget(badgeLabel);
-    badgeRow->addStretch();
-
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 14, 16, 16);
-    layout->setSpacing(8);
-    layout->addWidget(caption(tr("ASK WHY")));
-    layout->addLayout(row);
-    layout->addWidget(answerLabel);
-    layout->addLayout(badgeRow);
-    return card;
-}
-
-// Piper when both its files are set and exist, else the Windows voices.
+// Piper when both its saved files are set and exist, else the Windows voices.
 void ExplainerPanel::applySpeechEngine()
 {
     if (engine)
         engine->deleteLater();
     engine = createSpeechEngine(settings.piperExe, settings.piperModel, this);
-    engine->setRate(settings.rate);
     controller->setSpeechEngine(engine);
 
-    const QSignalBlocker blocker(voiceCombo);
-    voiceCombo->clear();
-    voiceCombo->addItems(engine->voices());
-    voiceCombo->setToolTip(engine->name());
-    const int saved = voiceCombo->findText(settings.voice);
-    if (saved >= 0) {
-        voiceCombo->setCurrentIndex(saved);
-        engine->setVoice(settings.voice);
+    voiceMenu->clear();
+    delete voiceActions;
+    voiceActions = new QActionGroup(this);
+    voiceActions->setExclusive(true);
+    voiceMenu->addSection(engine->name());
+    const QStringList voices = engine->voices();
+    for (const QString& name : voices) {
+        QAction* action = voiceMenu->addAction(name);
+        action->setCheckable(true);
+        action->setChecked(name == settings.voice);
+        voiceActions->addAction(action);
+        connect(action, &QAction::triggered, this, [this, name] {
+            if (!engine)
+                return;
+            settings.voice = name;
+            settings.save();
+            engine->setVoice(name);
+            updateVoiceButton();
+        });
     }
-    voiceCombo->setEnabled(settings.voiceOn && voiceCombo->count() > 0);
+    if (voices.isEmpty())
+        voiceMenu->addAction(tr("No voices installed"))->setEnabled(false);
+    if (voices.contains(settings.voice))
+        engine->setVoice(settings.voice);
+    updateVoiceButton();
 }
 
-void ExplainerPanel::openSettings()
+void ExplainerPanel::updateVoiceButton()
 {
-    ExplainerSettingsDialog dialog(settings, this);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    settings = dialog.settings();
-    settings.save();
-    applySpeechEngine();
-    ai->configure(settings.ollamaUrl, settings.ollamaModel, settings.aiEnabled);
-    ai->checkAvailable();
-}
-
-void ExplainerPanel::setContext(const QString& stepFacts, const QString& sentence)
-{
-    facts = stepFacts;
-    templateText = sentence;
-    ai->cancel();
-    answerLabel->clear();
-    badgeLabel->hide();
-    askButton->setEnabled(true);
-}
-
-void ExplainerPanel::ask()
-{
-    const QString question = questionEdit->text().trimmed();
-    if (question.isEmpty() || templateText.isEmpty())
-        return;
-    askButton->setEnabled(false);
-    answerLabel->setText(tr("Thinking…"));
-    badgeLabel->hide();
-    ai->ask(question, facts, templateText);
-}
-
-void ExplainerPanel::showAnswer(const QString& text, bool fromAi)
-{
-    askButton->setEnabled(true);
-    answerLabel->setText(text);
-    badgeLabel->setVisible(fromAi);
-    controller->setSubtitle(text, fromAi ? tr("AI rephrased") : QString());
+    voiceButton->setText(settings.voiceOn ? QStringLiteral("\U0001F50A") : QStringLiteral("\U0001F507"));
+    const QString voice = settings.voice.isEmpty() ? tr("default voice") : settings.voice;
+    voiceButton->setToolTip(settings.voiceOn
+                                ? tr("Voice on (%1). Click to mute; right-click to pick a voice").arg(voice)
+                                : tr("Voice off. Click to read every step aloud; right-click to pick a voice"));
 }

@@ -37,8 +37,19 @@ public:
     // A dot travels along the arrow of each move (from, to) in `durationMs` milliseconds.
     void animateMoves(const std::vector<std::pair<int, int>>& moves, int durationMs);
     void clear();
+    // Always show the whole automaton, centred and re-fitted on every resize, instead of
+    // starting a big one at a readable zoom (the Automata Lab uses this).
+    void setFitAlways(bool on);
     void showMessage(const QString& text);   // a grey sentence instead of a drawing
     static QColor groupColour(int group);    // the fill used by setGroups for this group
+
+public slots:
+    // Zoom by 1.25x around the centre of the view; the view stops re-fitting itself until
+    // fitToView() or the next showAutomaton().
+    void zoomIn();
+    void zoomOut();
+    // Fits the whole drawing into the view, centred, and keeps it fitted on resize.
+    void fitToView();
 
 protected:
     QPointF startingPoint() const override;
@@ -93,6 +104,8 @@ private:
     void startAppearance(const std::vector<std::pair<QGraphicsItem*, QPointF>>& popping,
                          const std::vector<QGraphicsItem*>& fading);
     void removeHalos();
+    void showEmptyState();   // "Type a regex and press Build" with an arrow above it
+    void zoomAroundCentre(bool in);
 
     Automaton automaton;
     std::vector<QPointF> centres;            // indexed by state id

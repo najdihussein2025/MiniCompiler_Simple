@@ -28,6 +28,10 @@ inline const QColor diagramLine("#64748B");     // edges and arrows of the diagr
 inline const QColor error("#DC2626");
 inline const QColor warning("#D97706");
 inline const QColor success("#16A34A");
+// Automata Lab controls: card borders, grey outline buttons and the keyboard focus ring.
+inline const QColor cardBorder("#E5E7EB");
+inline const QColor controlBorder("#D1D5DB");
+inline const QColor focusRing("#60A5FA");
 
 // Interface font (Segoe UI on Windows, Inter or the system sans-serif elsewhere).
 QFont uiFont(qreal pointSize = 10, QFont::Weight weight = QFont::Normal);
@@ -47,7 +51,14 @@ QFont diagramCodeFont(int pixelSize);
 //                property "role" = "subtitle"-> muted helper text
 //                property "role" = "status"  -> small status text
 //                property "role" = "success" / "error" -> coloured verdict text
+//                property "role" = "cardTitle" -> small grey upper-case card title
+//                property "role" = "verdictOk" / "verdictBad" -> boxed green / red result
 //   QFrame       property "role" = "card"    -> white rounded panel with a border
+// Inside the Automata Lab (object name "automataLab") buttons are white outlines; the
+// property "primary" = true makes a blue main action, "segment" = first/middle/last a joined
+// segmented-control button (blue when checked), "iconButton" = true a 32x32 QToolButton,
+// "overlay" = true one floating on the canvas; QLabel roles "labTitle", "caption" and
+// "canvasHint"; QLineEdit "invalid" = true a red border.
 QString styleSheet();
 
 // Sets the default font, palette and style sheet on the application.

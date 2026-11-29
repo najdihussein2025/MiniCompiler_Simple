@@ -1,5 +1,5 @@
 // AutomataLabPage.cpp
-// Lays out the Automata Lab and connects the regex input, stage tabs, steps, word test and save.
+// Lays out the Automata Lab and connects the regex input, stage switch, steps, word test and save.
 #include "AutomataLabPage.h"
 
 #include "AutomatonView.h"
@@ -18,43 +18,74 @@
 #include "../explainer/Explainer3DView.h"
 #include "../explainer/ExplainerController.h"
 #include "../explainer/ExplainerPanel.h"
-
-#include <QShortcut>
-#include <QTimer>
 #endif
 
+#include <QAbstractSpinBox>
+#include <QAction>
+#include <QApplication>
 #include <QButtonGroup>
 #include <QEvent>
 #include <QFrame>
 #include <QHBoxLayout>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMargins>
+#include <QMenu>
+#include <QPlainTextEdit>
 #include <QPushButton>
-#include <QScrollArea>
+#include <QResizeEvent>
+#include <QShortcut>
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStyle>
-#include <QTabBar>
+#include <QTextEdit>
+#include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <functional>
 
 namespace {
 
-const char* const STAGE_NAMES[] = {"NFA · Thompson", "DFA · Subset construction",
-                                   "Minimal DFA · Moore"};
+const char* const STAGE_LABELS[] = {"NFA", "DFA", "Min DFA"};
+const char* const STAGE_TIPS[] = {"ε-NFA built by Thompson's construction",
+                                  "DFA built by the subset construction",
+                                  "Minimal DFA built by Moore's algorithm"};
+const char* const STAGE_HINT_NAMES[] = {"NFA", "DFA", "minimal DFA"};
+const char* const SEGMENT_POSITIONS[] = {"first", "middle", "last"};
 const char* const EXAMPLES[] = {"(a|b)*abb", "a*b+", "(ab|c)*", "a(b|c)*d"};
 
-QFrame* makeCard()
-{
-    auto* card = new QFrame;
-    card->setProperty("role", "card");
-    return card;
-}
+const QMargins PAGE_MARGINS(16, 16, 16, 16);
+const int SIDE_WIDTH = 340;
+const int SIDE_WIDTH_COMPACT = 300;   // window narrower than 1366 px
+const int COMPACT_WIDTH = 1366;
+const int NARROW_WIDTH = 1200;        // below: the sidebar hides (toggle on the stage bar)
 
 void setRole(QWidget* widget, const char* role)
 {
     widget->setProperty("role", role);
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
+}
+
+QToolButton* makeIconButton(const QString& glyph, const QString& tip)
+{
+    auto* button = new QToolButton;
+    button->setText(glyph);
+    button->setToolTip(tip);
+    button->setProperty("iconButton", true);
+    button->setFixedSize(32, 32);
+    button->setCursor(Qt::PointingHandCursor);
+    button->setFocusPolicy(Qt::TabFocus);
+    return button;
+}
+
+// Keyboard shortcuts of the page stay out of the way while the user types in a field.
+bool typingInField()
+{
+    QWidget* focus = QApplication::focusWidget();
+    return qobject_cast<QLineEdit*>(focus) || qobject_cast<QAbstractSpinBox*>(focus) ||
+           qobject_cast<QTextEdit*>(focus) || qobject_cast<QPlainTextEdit*>(focus);
 }
 
 }   // namespace
@@ -64,56 +95,45 @@ AutomataLabPage::AutomataLabPage(Compiler& compilerRef, QWidget* parent)
       compiler(compilerRef),
       regexEdit(new QLineEdit),
       regexError(new QLabel),
-      stageTabs(new QTabBar),
-      summaryLabel(new QLabel),
+      saveButton(new QPushButton(tr("Save"))),
+      saveStatus(new QLabel),
       view(new AutomatonView),
       table(new TransitionTable),
       stepPanel(new StepPanel),
-      simulationPanel(new SimulationPanel),
-      saveButton(new QPushButton(tr("Save to store"))),
-      saveStatus(new QLabel)
+      simulationPanel(new SimulationPanel)
 {
-    auto* title = new QLabel(tr("Automata Lab"));
-    title->setProperty("role", "title");
-    auto* subtitle = new QLabel(tr("Regular expression → ε-NFA → DFA → minimal DFA, replayed step by step."));
-    subtitle->setProperty("role", "subtitle");
+    setObjectName("automataLab");   // Theme scopes the Lab's own styles with this name
+    setAttribute(Qt::WA_StyledBackground, true);
+    view->setFitAlways(true);       // the drawing is fitted and centred, also on every resize
 
-    for (const char* name : STAGE_NAMES)
-        stageTabs->addTab(tr(name));
-    stageTabs->setDrawBase(false);
-    summaryLabel->setProperty("role", "subtitle");
-    QWidget* drawing = createDrawing();
-    auto* stageRow = new QHBoxLayout;
-    stageRow->addWidget(stageTabs);
-    stageRow->addSpacing(16);
-    stageRow->addWidget(summaryLabel);
-    stageRow->addStretch();
-    if (viewToggle)
-        stageRow->addWidget(viewToggle);
+    header = createHeader();
+    QWidget* canvasSection = createCanvasSection();   // also creates the 2D | 3D toggle
+    stageBar = createStageBar();
 
-    // Left: the drawing above its transition table. Right: steps, test word, save.
-    auto* drawingAndTable = new QSplitter(Qt::Vertical);
-    drawingAndTable->addWidget(drawing);
-    drawingAndTable->addWidget(table);
-    drawingAndTable->setChildrenCollapsible(false);
-    drawingAndTable->setSizes({560, 280});
+    // Left: the canvas over the transition table (65 / 35, draggable).
+    leftSplitter = new QSplitter(Qt::Vertical);
+    leftSplitter->addWidget(canvasSection);
+    leftSplitter->addWidget(createTableSection());
+    leftSplitter->setChildrenCollapsible(false);
+    leftSplitter->setStretchFactor(0, 65);
+    leftSplitter->setStretchFactor(1, 35);
+    leftSplitter->setSizes({650, 350});
 
     auto* work = new QHBoxLayout;
+    work->setContentsMargins(0, 0, 0, 0);
     work->setSpacing(12);
-    work->addWidget(drawingAndTable, 1);
-    work->addWidget(createSideColumn());
+    work->addWidget(leftSplitter, 1);
+    work->addWidget(createSidebar());
 
     auto* layout = new QVBoxLayout(this);
-    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setContentsMargins(PAGE_MARGINS);
     layout->setSpacing(12);
-    layout->addWidget(title);
-    layout->addWidget(subtitle);
-    layout->addWidget(createInputCard());
-    layout->addLayout(stageRow);
+    layout->addWidget(header);
+    layout->addWidget(stageBar);
     layout->addLayout(work, 1);
 
-    connect(stageTabs, &QTabBar::currentChanged, this, &AutomataLabPage::selectStage);
     connect(stepPanel, &StepPanel::stepChanged, this, &AutomataLabPage::showStep);
+    connect(stepPanel, &StepPanel::narrationChanged, this, [this] { updateOverlays(); });
     connect(simulationPanel, &SimulationPanel::runStarted, this, &AutomataLabPage::showFinishedAutomaton);
     // Live test run: one dot travels along the arrow just taken, and its state lights up.
     connect(simulationPanel, &SimulationPanel::stepReached, this,
@@ -122,95 +142,245 @@ AutomataLabPage::AutomataLabPage(Compiler& compilerRef, QWidget* parent)
                 highlight(states);
             });
     connect(saveButton, &QPushButton::clicked, this, &AutomataLabPage::saveToStore);
+    createShortcuts();
     connectExplainer();
 
+    if (view3d)
+        setThreeD(true);
     clearResults(QString());
     buildRegex(EXAMPLES[0]);
 }
 
-QWidget* AutomataLabPage::createInputCard()
+// Title · regex field (with its error line) · Examples ▾ · Build · Save.
+QWidget* AutomataLabPage::createHeader()
 {
+    auto* bar = new QWidget;
+    bar->setObjectName("labHeader");
+
+    auto* title = new QLabel(tr("Automata Lab"));
+    title->setProperty("role", "labTitle");
+
     regexEdit->setFont(Theme::codeFont(12));
-    regexEdit->setPlaceholderText(tr("Regular expression, e.g. (a|b)*abb"));
-    regexEdit->setToolTip(tr("| union, * star, + one or more, ? optional, ( ) grouping"));
-    auto* buildButton = new QPushButton(tr("Build"));
-    buildButton->setToolTip(tr("Run Thompson, the subset construction and Moore on the expression"));
-    connect(buildButton, &QPushButton::clicked, this, &AutomataLabPage::build);
+    regexEdit->setMinimumHeight(34);
+    regexEdit->setPlaceholderText(tr("Type a regex, e.g. (a|b)*abb"));
+    regexEdit->setToolTip(tr("Regular expression → ε-NFA → DFA → minimal DFA, replayed step by step.\n"
+                             "| union, * star, + one or more, ? optional, ( ) grouping. Enter builds."));
+    regexEdit->setClearButtonEnabled(true);
     connect(regexEdit, &QLineEdit::returnPressed, this, &AutomataLabPage::build);
-    auto* inputRow = new QHBoxLayout;
-    inputRow->addWidget(regexEdit, 1);
-    inputRow->addWidget(buildButton);
-
-    // One click on an example fills the input and builds it.
-    auto* chips = new QHBoxLayout;
-    chips->setSpacing(6);
-    auto* caption = new QLabel(tr("Examples"));
-    caption->setProperty("role", "status");
-    chips->addWidget(caption);
-    for (const char* example : EXAMPLES) {
-        auto* chip = new QPushButton(QString::fromUtf8(example));
-        chip->setProperty("flat", true);
-        chip->setFont(Theme::codeFont(9.5));
-        chip->setCursor(Qt::PointingHandCursor);
-        connect(chip, &QPushButton::clicked, this, [this, chip] { buildRegex(chip->text()); });
-        chips->addWidget(chip);
-    }
-    chips->addStretch();
-
+    connect(regexEdit, &QLineEdit::textEdited, this, [this] {
+        setRegexInvalid(false);
+        regexError->hide();
+    });
     regexError->setProperty("role", "error");
     regexError->setWordWrap(true);
+    regexError->hide();
+    auto* field = new QVBoxLayout;
+    field->setContentsMargins(0, 0, 0, 0);
+    field->setSpacing(4);
+    field->addWidget(regexEdit);
+    field->addWidget(regexError);
 
-    QFrame* card = makeCard();
-    auto* layout = new QVBoxLayout(card);
-    layout->setContentsMargins(16, 14, 16, 14);
-    layout->setSpacing(10);
-    layout->addLayout(inputRow);
-    layout->addLayout(chips);
-    layout->addWidget(regexError);
-    return card;
-}
+    // Examples ▾: one click fills the input and builds it.
+    auto* examples = new QToolButton;
+    examples->setText(tr("Examples ▾"));
+    examples->setProperty("menuButton", true);
+    examples->setToolTip(tr("Pick an example expression"));
+    examples->setCursor(Qt::PointingHandCursor);
+    examples->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(examples);
+    for (const char* example : EXAMPLES) {
+        const QString text = QString::fromUtf8(example);
+        QAction* action = menu->addAction(text);
+        action->setFont(Theme::codeFont(10));
+        connect(action, &QAction::triggered, this, [this, text] { buildRegex(text); });
+    }
+    examples->setMenu(menu);
 
-QWidget* AutomataLabPage::createSideColumn()
-{
-    saveButton->setProperty("flat", true);
+    auto* buildButton = new QPushButton(tr("Build"));
+    buildButton->setProperty("primary", true);
+    buildButton->setCursor(Qt::PointingHandCursor);
+    buildButton->setToolTip(tr("Run Thompson, the subset construction and Moore on the expression (Enter)"));
+    connect(buildButton, &QPushButton::clicked, this, &AutomataLabPage::build);
+
+    saveButton->setCursor(Qt::PointingHandCursor);
     saveButton->setToolTip(tr("Insert the DFA of this stage into the automaton store (next free ID)"));
-    saveStatus->setWordWrap(true);
+    saveStatus->setProperty("role", "status");
+    saveStatus->setMaximumWidth(320);
     saveStatus->hide();
 
-    QFrame* saveCard = makeCard();
-    auto* saveLayout = new QVBoxLayout(saveCard);
-    saveLayout->setContentsMargins(16, 14, 16, 14);
-    saveLayout->setSpacing(6);
-    saveLayout->addWidget(saveButton);
-    saveLayout->addWidget(saveStatus);
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    row->addWidget(title, 0, Qt::AlignTop);
+    row->addSpacing(16);
+    row->addLayout(field, 1);
+    row->addWidget(examples, 0, Qt::AlignTop);
+    row->addWidget(buildButton, 0, Qt::AlignTop);
+    row->addWidget(saveButton, 0, Qt::AlignTop);
+    row->addWidget(saveStatus, 0, Qt::AlignTop);
+    // The title and the buttons line up with the 34 px field.
+    title->setMinimumHeight(34);
+    saveStatus->setMinimumHeight(34);
+    for (QWidget* w : {static_cast<QWidget*>(examples), static_cast<QWidget*>(buildButton),
+                       static_cast<QWidget*>(saveButton)})
+        w->setFixedHeight(34);
+    return bar;
+}
 
-    auto* column = new QWidget;
-    auto* layout = new QVBoxLayout(column);
+// [☰] · NFA | DFA | Min DFA · ... · 2D | 3D
+QWidget* AutomataLabPage::createStageBar()
+{
+    auto* bar = new QWidget;
+    bar->setObjectName("stageBar");
+
+    sidebarToggle = makeIconButton(QStringLiteral("☰"), tr("Show / hide the side panel"));
+    sidebarToggle->hide();
+    connect(sidebarToggle, &QToolButton::clicked, this, [this] {
+        if (sidebar)
+            sidebar->setHidden(!sidebar->isHidden());
+    });
+
+    auto* stages = new QWidget;
+    auto* stagesRow = new QHBoxLayout(stages);
+    stagesRow->setContentsMargins(0, 0, 0, 0);
+    stagesRow->setSpacing(0);
+    stageButtons = new QButtonGroup(this);
+    stageButtons->setExclusive(true);
+    for (int id = 0; id < STAGE_COUNT; ++id) {
+        auto* button = new QPushButton(tr(STAGE_LABELS[id]));
+        button->setCheckable(true);
+        button->setProperty("segment", SEGMENT_POSITIONS[id]);
+        button->setMinimumWidth(96);
+        button->setCursor(Qt::PointingHandCursor);
+        button->setToolTip(tr(STAGE_TIPS[id]));
+        stageButtons->addButton(button, id);
+        stagesRow->addWidget(button);
+    }
+    stageButtons->button(currentStage)->setChecked(true);
+    connect(stageButtons, &QButtonGroup::idClicked, this, &AutomataLabPage::selectStage);
+
+    auto* row = new QHBoxLayout(bar);
+    row->setContentsMargins(0, 0, 0, 0);
+    row->setSpacing(8);
+    row->addWidget(sidebarToggle);
+    row->addWidget(stages);
+    row->addStretch();
+    if (viewToggle)
+        row->addWidget(viewToggle);
+    return bar;
+}
+
+// The canvas card: the drawing with its overlays, and the playback bar docked under it.
+QWidget* AutomataLabPage::createCanvasSection()
+{
+    QWidget* drawing = createDrawing();
+
+    canvasHost = new QWidget;
+    canvasHost->setObjectName("canvasHost");
+    auto* hostLayout = new QVBoxLayout(canvasHost);
+    hostLayout->setContentsMargins(0, 0, 0, 0);
+    hostLayout->addWidget(drawing);
+    canvasHost->installEventFilter(this);
+
+    // Top-right overlay: zoom in / out / fit (2D) and cinematic mode (3D).
+    overlayTools = new QWidget(canvasHost);
+    auto* tools = new QHBoxLayout(overlayTools);
+    tools->setContentsMargins(0, 0, 0, 0);
+    tools->setSpacing(4);
+    QToolButton* zoomIn = makeIconButton(QStringLiteral("+"), tr("Zoom in (Ctrl + wheel)"));
+    QToolButton* zoomOut = makeIconButton(QStringLiteral("−"), tr("Zoom out (Ctrl + wheel)"));
+    QToolButton* fit = makeIconButton(QStringLiteral("⤢"), tr("Fit the automaton to the view"));
+    connect(zoomIn, &QToolButton::clicked, view, &AutomatonView::zoomIn);
+    connect(zoomOut, &QToolButton::clicked, view, &AutomatonView::zoomOut);
+    connect(fit, &QToolButton::clicked, view, &AutomatonView::fitToView);
+    for (QToolButton* button : {zoomIn, zoomOut, fit}) {
+        button->setProperty("overlay", true);
+        tools->addWidget(button);
+        twoDOnlyTools << button;
+    }
+    if (view3d) {
+        cinematicButton = makeIconButton(QStringLiteral("⛶"),
+                                         tr("Cinematic mode: full screen 3D with subtitles.\n"
+                                            "Space: play / pause, ← →: steps, Esc: exit"));
+        cinematicButton->setProperty("overlay", true);
+        connect(cinematicButton, &QToolButton::clicked, this, [this] { setCinematic(true); });
+        tools->addWidget(cinematicButton);
+    }
+
+    // Bottom: the current step's sentence, like a subtitle (2D; the 3D scene has its own).
+    captionLabel = new QLabel(canvasHost);
+    captionLabel->setProperty("role", "caption");
+    captionLabel->setWordWrap(true);
+    captionLabel->setAlignment(Qt::AlignCenter);
+    captionLabel->setContentsMargins(14, 8, 14, 8);
+    captionLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    captionLabel->hide();
+
+    hintLabel = new QLabel(canvasHost);
+    hintLabel->setProperty("role", "canvasHint");
+    hintLabel->setAlignment(Qt::AlignCenter);
+    hintLabel->setAttribute(Qt::WA_TransparentForMouseEvents);
+    hintLabel->hide();
+
+    auto* section = new QFrame;
+    section->setObjectName("canvasCard");
+    auto* layout = new QVBoxLayout(section);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->setSpacing(12);
-    layout->addWidget(stepPanel);
-    layout->addWidget(simulationPanel);
+    layout->setSpacing(0);
+    layout->addWidget(canvasHost, 1);
+    layout->addWidget(stepPanel->playbackBar());
 #ifdef HAS_3D_EXPLAINER
     if (view3d) {
         explainerPanel = new ExplainerPanel(view3d->controller());
-        layout->addWidget(explainerPanel);
+        stepPanel->addToPlaybackBar(explainerPanel);
     }
 #endif
-    layout->addStretch();
-    layout->addWidget(saveCard);
+    return section;
+}
 
-    // The column scrolls on its own, so it never pushes the drawing smaller.
-    auto* scroll = new QScrollArea;
-    scroll->setWidget(column);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
-    scroll->setFixedWidth(376);
-    return scroll;
+// "▾ Transition table · N states" over the table; the header collapses it to one line.
+QWidget* AutomataLabPage::createTableSection()
+{
+    tableHeader = new QToolButton;
+    tableHeader->setProperty("role", "sectionHeader");
+    tableHeader->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    tableHeader->setCursor(Qt::PointingHandCursor);
+    tableHeader->setToolTip(tr("Show / hide the transition table"));
+    connect(tableHeader, &QToolButton::clicked, this, [this] {
+        tableExpanded = !table->isVisible();
+        tableSuppressed = false;
+        applyTableVisibility();
+    });
+
+    // At least four rows stay visible.
+    table->setMinimumHeight(36 + 4 * table->verticalHeader()->defaultSectionSize());
+
+    tableSection = new QWidget;
+    auto* layout = new QVBoxLayout(tableSection);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(4);
+    layout->addWidget(tableHeader, 0, Qt::AlignLeft);
+    layout->addWidget(table, 1);
+    updateTableHeader();
+    return tableSection;
+}
+
+// Fixed-width side panel: the step card takes the free height, the word test sits under it.
+QWidget* AutomataLabPage::createSidebar()
+{
+    sidebar = new QWidget;
+    sidebar->setObjectName("labSidebar");
+    auto* layout = new QVBoxLayout(sidebar);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(12);
+    layout->addWidget(stepPanel, 1);
+    layout->addWidget(simulationPanel, 0);
+    sidebar->setFixedWidth(SIDE_WIDTH);
+    return sidebar;
 }
 
 // With the 3D explainer: a stack of the 2D drawing and the 3D scene, and a "2D | 3D" toggle
-// for the stage row. Without it (or when its QML scene cannot load): just the 2D drawing.
+// for the stage bar. Without it (or when its QML scene cannot load): just the 2D drawing.
 QWidget* AutomataLabPage::createDrawing()
 {
 #ifdef HAS_3D_EXPLAINER
@@ -229,25 +399,56 @@ QWidget* AutomataLabPage::createDrawing()
     viewToggle = new QWidget;
     auto* row = new QHBoxLayout(viewToggle);
     row->setContentsMargins(0, 0, 0, 0);
-    row->setSpacing(4);
+    row->setSpacing(0);
     const char* const names[] = {"2D", "3D"};
+    const char* const positions[] = {"first", "last"};
     const char* const tips[] = {"Flat drawing of the automaton",
                                 "3D scene: drag to orbit, wheel to zoom, double-click to reset"};
     for (int id = 0; id < 2; ++id) {
         auto* button = new QPushButton(tr(names[id]));
         button->setCheckable(true);
-        button->setProperty("flat", true);
+        button->setProperty("segment", positions[id]);
+        button->setFixedWidth(52);
         button->setCursor(Qt::PointingHandCursor);
         button->setToolTip(tr(tips[id]));
         viewButtons->addButton(button, id);
         row->addWidget(button);
     }
     connect(viewButtons, &QButtonGroup::idClicked, this, [this](int id) { setThreeD(id == 1); });
-    setThreeD(true);
     return drawingStack;
 #else
     return view;
 #endif
+}
+
+// Space: play / pause, ← →: previous / next step, Home: first step. Page-wide, but not while
+// typing in a field (a QLineEdit also claims these keys itself).
+void AutomataLabPage::createShortcuts()
+{
+    const auto key = [this](QKeySequence sequence, std::function<void()> action) {
+        auto* shortcut = new QShortcut(sequence, this);
+        shortcut->setContext(Qt::WindowShortcut);
+        connect(shortcut, &QShortcut::activated, this, [action] {
+            if (!typingInField())
+                action();
+        });
+    };
+    key(Qt::Key_Space, [this] {
+        if (stepPanel->isPlaying() || stepPanel->stepCount() > 1)
+            togglePlayback();
+    });
+    key(Qt::Key_Right, [this] {
+        stepPanel->stopPlaying();
+        stepPanel->showStep(stepPanel->currentStep() + 1);
+    });
+    key(Qt::Key_Left, [this] {
+        stepPanel->stopPlaying();
+        stepPanel->showStep(stepPanel->currentStep() - 1);
+    });
+    key(Qt::Key_Home, [this] {
+        stepPanel->stopPlaying();
+        stepPanel->showStep(0);
+    });
 }
 
 void AutomataLabPage::setThreeD(bool on)
@@ -261,8 +462,11 @@ void AutomataLabPage::setThreeD(bool on)
     }
     drawingStack->setCurrentIndex(on ? 1 : 0);
     viewButtons->button(on ? 1 : 0)->setChecked(true);
-    if (!on)
-        table->show();
+    if (!on) {
+        showTable(true);
+        view->fitToView();
+    }
+    updateOverlays();
 }
 
 bool AutomataLabPage::buildRegex(const QString& regex)
@@ -296,14 +500,13 @@ bool AutomataLabPage::build()
     built = true;
     builtRegex = regexEdit->text().trimmed();
     regexError->hide();
+    setRegexInvalid(false);
     saveStatus->hide();
-    stageTabs->setEnabled(true);
+    for (QAbstractButton* button : stageButtons->buttons())
+        button->setEnabled(true);
     simulationPanel->setEnabled(true);
     saveButton->setEnabled(true);
-    summaryLabel->setText(tr("States: %1 → %2 → %3")
-                              .arg(results[NfaStage].automaton.states.size())
-                              .arg(results[DfaStage].automaton.states.size())
-                              .arg(results[MinimalStage].automaton.states.size()));
+    updateStageLabels();
     selectStage(currentStage);
     return true;
 }
@@ -315,6 +518,7 @@ void AutomataLabPage::clearResults(const QString& error)
     results = {};
     regexError->setText(error);
     regexError->setVisible(!error.isEmpty());
+    setRegexInvalid(!error.isEmpty());
     view->clear();
 #ifdef HAS_3D_EXPLAINER
     if (view3d)
@@ -326,15 +530,54 @@ void AutomataLabPage::clearResults(const QString& error)
     stepPanel->clearSteps();
     simulationPanel->setAutomaton(Automaton());
     simulationPanel->setEnabled(false);
-    stageTabs->setEnabled(false);
+    for (QAbstractButton* button : stageButtons->buttons())
+        button->setEnabled(false);
     saveButton->setEnabled(false);
     saveStatus->hide();
-    summaryLabel->clear();
+    updateStageLabels();
+    updateTableHeader();
+    updateOverlays();
+}
+
+void AutomataLabPage::setRegexInvalid(bool invalid)
+{
+    if (regexEdit->property("invalid").toBool() == invalid)
+        return;
+    regexEdit->setProperty("invalid", invalid);
+    regexEdit->style()->unpolish(regexEdit);
+    regexEdit->style()->polish(regexEdit);
+}
+
+// "NFA · 14", "DFA · 5", "Min DFA · 4" (no count before a build).
+void AutomataLabPage::updateStageLabels()
+{
+    for (int id = 0; id < STAGE_COUNT; ++id) {
+        QAbstractButton* button = stageButtons->button(id);
+        const QString name = tr(STAGE_LABELS[id]);
+        button->setText(built ? QStringLiteral("%1 · %2").arg(name).arg(results[id].automaton.states.size())
+                              : name);
+    }
+}
+
+void AutomataLabPage::updateTableHeader()
+{
+    if (!tableHeader)
+        return;
+    const QString arrow = table->isHidden() ? QStringLiteral("▸") : QStringLiteral("▾");
+    if (!built) {
+        tableHeader->setText(tr("%1  Transition table").arg(arrow));
+        return;
+    }
+    const int n = table->stateCount();
+    tableHeader->setText(n == 1 ? tr("%1  Transition table · 1 state").arg(arrow)
+                                : tr("%1  Transition table · %2 states").arg(arrow).arg(n));
 }
 
 void AutomataLabPage::selectStage(int stage)
 {
     currentStage = stage;
+    if (QAbstractButton* button = stageButtons->button(stage))
+        button->setChecked(true);
     if (!built)
         return;
     simulationPanel->setAutomaton(results[stage].automaton);
@@ -359,6 +602,8 @@ void AutomataLabPage::selectStage(int stage)
     quietStepChange = false;
     if (results[stage].steps.empty())
         showFinishedAutomaton();
+    view->fitToView();
+    updateOverlays();
 }
 
 // Draws one recorded step. The last step shows the finished automaton itself, so the states
@@ -397,10 +642,10 @@ void AutomataLabPage::showStep(int index)
         const bool animate = threeDShown() && !quietStepChange && !stepPanel->isScrubbing();
         const QString sentence = index < narrations.size() ? narrations[index] : QString();
         view3d->controller()->showStep(index, animate, sentence);
-        if (explainerPanel)
-            explainerPanel->setContext(stepFacts(index), sentence);
     }
 #endif
+    updateTableHeader();
+    updateOverlays();
 }
 
 // A test word always runs on the finished automaton, so jump to the last step first.
@@ -412,6 +657,7 @@ void AutomataLabPage::showFinishedAutomaton()
     if (last < 0) {
         showAutomatonInViews(results[currentStage].automaton);
         table->showAutomaton(results[currentStage].automaton);
+        updateTableHeader();
     } else if (stepPanel->currentStep() != last) {
         stepPanel->showStep(last);
     } else {
@@ -440,6 +686,83 @@ bool AutomataLabPage::threeDShown() const
     return view3d && drawingStack && drawingStack->currentIndex() == 1;
 }
 
+// Caption (2D), "press Play" hint (3D, at the first step) and the 2D-only zoom buttons.
+void AutomataLabPage::updateOverlays()
+{
+    if (!canvasHost)
+        return;
+    const bool inThreeD = threeDShown();
+    for (QWidget* tool : twoDOnlyTools)
+        tool->setVisible(!inThreeD);
+
+    const QString sentence = built ? stepPanel->narration(stepPanel->currentStep()) : QString();
+    captionLabel->setText(sentence);
+    captionLabel->setVisible(!cinematic && !inThreeD && !sentence.isEmpty());
+
+    hintLabel->setText(tr("Building the %1… press Play").arg(tr(STAGE_HINT_NAMES[currentStage])));
+    hintLabel->setVisible(!cinematic && inThreeD && built && stepPanel->stepCount() > 1 &&
+                          stepPanel->currentStep() == 0 && !stepPanel->isPlaying());
+    layoutOverlays();
+}
+
+void AutomataLabPage::layoutOverlays()
+{
+    if (!canvasHost)
+        return;
+    const QRect area = canvasHost->rect();
+    overlayTools->adjustSize();
+    overlayTools->move(area.right() - overlayTools->width() - 11, 12);
+    overlayTools->raise();
+
+    if (captionLabel->isVisibleTo(canvasHost)) {
+        const QMargins m = captionLabel->contentsMargins();
+        const int maxWidth = qMax(120, int(area.width() * 0.8));
+        const int natural = captionLabel->fontMetrics().horizontalAdvance(captionLabel->text()) +
+                            m.left() + m.right() + 4;
+        const int width = qMin(maxWidth, natural);
+        int height = captionLabel->heightForWidth(width);
+        if (height <= 0)
+            height = captionLabel->sizeHint().height();
+        captionLabel->setGeometry((area.width() - width) / 2, area.height() - height - 16, width, height);
+        captionLabel->raise();
+    }
+    if (hintLabel->isVisibleTo(canvasHost)) {
+        hintLabel->adjustSize();
+        hintLabel->move((area.width() - hintLabel->width()) / 2, (area.height() - hintLabel->height()) / 2);
+        hintLabel->raise();
+    }
+}
+
+bool AutomataLabPage::eventFilter(QObject* watched, QEvent* event)
+{
+    if (watched == canvasHost && event->type() == QEvent::Resize)
+        layoutOverlays();
+    return QWidget::eventFilter(watched, event);
+}
+
+void AutomataLabPage::resizeEvent(QResizeEvent* event)
+{
+    QWidget::resizeEvent(event);
+    applyResponsive();
+}
+
+// Sidebar 340 px (300 px below 1366 px); below 1200 px it hides and the stage bar gets a
+// toggle for it. The automatic hide happens only when the width crosses 1200 px, so the
+// user's toggle is kept while resizing.
+void AutomataLabPage::applyResponsive()
+{
+    if (cinematic || !sidebar)
+        return;
+    const int width = window()->width();
+    sidebar->setFixedWidth(width < COMPACT_WIDTH ? SIDE_WIDTH_COMPACT : SIDE_WIDTH);
+    const bool narrow = width < NARROW_WIDTH;
+    if (narrow != narrowLayout) {
+        narrowLayout = narrow;
+        sidebar->setHidden(narrow);
+    }
+    sidebarToggle->setVisible(narrow || sidebar->isHidden());
+}
+
 // The input of the stage's algorithm: the NFA for the subset construction, the DFA for Moore.
 const Automaton& AutomataLabPage::stageInput(int stage) const
 {
@@ -449,22 +772,6 @@ const Automaton& AutomataLabPage::stageInput(int stage) const
     if (stage == MinimalStage)
         return results[DfaStage].automaton;
     return none;
-}
-
-// The facts "Ask why" may use: what the algorithm recorded for this step, nothing else.
-QString AutomataLabPage::stepFacts(int index) const
-{
-    const std::vector<AlgorithmStep>& steps = results[currentStage].steps;
-    if (index < 0 || index >= int(steps.size()))
-        return QString();
-    static const char* const algorithms[] = {"Thompson's construction (regular expression to ε-NFA)",
-                                             "subset construction (ε-NFA to DFA)",
-                                             "Moore's minimisation (DFA to minimal DFA)"};
-    return tr("Regular expression: %1\nAlgorithm: %2\nStep %3 of %4: %5\nRecorded explanation: %6")
-        .arg(builtRegex, QString::fromLatin1(algorithms[currentStage]))
-        .arg(index + 1)
-        .arg(steps.size())
-        .arg(QString::fromStdString(steps[index].title), QString::fromStdString(steps[index].explanation));
 }
 
 // Play / test word in 3D: the explainer paces the steps and moves (animation + voice), the
@@ -498,11 +805,7 @@ void AutomataLabPage::connectExplainer()
         if (traceRunning)
             controller->traceReached(shown);
     });
-    connect(controller, &ExplainerController::traceFinished, this, [this, controller] {
-        endTrace();
-        if (explainerPanel)
-            explainerPanel->setContext(tr("Test word run. %1").arg(controller->subtitle()), controller->subtitle());
-    });
+    connect(controller, &ExplainerController::traceFinished, this, &AutomataLabPage::endTrace);
     if (explainerPanel) {
         stepPanel->setSpeed(explainerPanel->speed());
         connect(explainerPanel, &ExplainerPanel::speedChanged, stepPanel, &StepPanel::setSpeed);
@@ -512,7 +815,11 @@ void AutomataLabPage::connectExplainer()
     // The on-screen controls of the full-window view.
     connect(controller, &ExplainerController::commandRequested, this, [this](const QString& name) {
         if (name == "toggle") {
-            stepPanel->togglePlaying();
+            togglePlayback();
+        } else if (name == "pause") {
+            // The camera was moved during Play: stay paused until the user presses Play.
+            if (stepPanel->isPlaying())
+                pausePlayback(tr("Paused: the camera was moved. Press Play to resume."));
         } else if (name == "prev" || name == "next") {
             stepPanel->stopPlaying();
             stepPanel->showStep(stepPanel->currentStep() + (name == "next" ? 1 : -1));
@@ -524,24 +831,34 @@ void AutomataLabPage::connectExplainer()
         }
     });
 
-    // Cinematic mode keys, active only while it is on (Space would otherwise type in fields).
-    const auto key = [this](QKeySequence sequence, std::function<void()> action) {
-        auto* shortcut = new QShortcut(sequence, this);
-        shortcut->setContext(Qt::WindowShortcut);
-        shortcut->setEnabled(false);
-        connect(shortcut, &QShortcut::activated, this, action);
-        cinematicKeys << shortcut;
-    };
-    key(Qt::Key_Escape, [this] { setCinematic(false); });
-    key(Qt::Key_Space, [this] { stepPanel->togglePlaying(); });
-    key(Qt::Key_Right, [this] {
-        stepPanel->stopPlaying();
-        stepPanel->showStep(stepPanel->currentStep() + 1);
-    });
-    key(Qt::Key_Left, [this] {
-        stepPanel->stopPlaying();
-        stepPanel->showStep(stepPanel->currentStep() - 1);
-    });
+    // Esc leaves cinematic mode; active only while it is on. (Space, ← → and Home are the
+    // page-wide shortcuts of createShortcuts().)
+    auto* escape = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    escape->setContext(Qt::WindowShortcut);
+    escape->setEnabled(false);
+    connect(escape, &QShortcut::activated, this, [this] { setCinematic(false); });
+    cinematicKeys << escape;
+#endif
+}
+
+// Play / Pause from the full view (its button or Space). Pausing stops the animation and the
+// voice at once; Play replays the current step from its start.
+void AutomataLabPage::togglePlayback()
+{
+    if (stepPanel->isPlaying())
+        pausePlayback(tr("Paused"));
+    else
+        stepPanel->togglePlaying();
+}
+
+void AutomataLabPage::pausePlayback(const QString& note)
+{
+    stepPanel->stopPlaying();
+#ifdef HAS_3D_EXPLAINER
+    if (view3d)
+        view3d->controller()->setPauseNote(note);
+#else
+    Q_UNUSED(note);
 #endif
 }
 
@@ -551,6 +868,7 @@ void AutomataLabPage::playbackChanged(bool playing)
     if (!view3d)
         return;
     ++advanceSerial;
+    view3d->controller()->setPauseNote(QString());   // only a pause sets it again
     if (playing) {
         // Pressing Play shows the 3D explainer, filling the window, instead of the flat drawing.
         traceRunning = false;
@@ -563,6 +881,7 @@ void AutomataLabPage::playbackChanged(bool playing)
     setFocusMode(playing);
     if (!playing)
         view3d->controller()->stopNarration();
+    updateOverlays();
 #else
     Q_UNUSED(playing);
 #endif
@@ -600,13 +919,47 @@ void AutomataLabPage::endTrace()
 
 void AutomataLabPage::setFocusMode(bool on)
 {
-    // The table makes room for the 3D view while it plays; it comes back afterwards.
-    table->setVisible(!cinematic && (!on || !threeDShown()));
+    // The table section collapses while the 3D view plays; it comes back afterwards.
+    showTable(!cinematic && (!on || !threeDShown()));
+}
+
+void AutomataLabPage::showTable(bool on)
+{
+    tableSuppressed = !on;
+    applyTableVisibility();
+}
+
+// The table is shown when the user wants it and focus mode does not collapse it. Collapsed,
+// the section is just its header line and the splitter gives the room to the canvas.
+void AutomataLabPage::applyTableVisibility()
+{
+    if (!tableSection || !leftSplitter)
+        return;
+    const bool on = tableExpanded && !tableSuppressed;
+    const bool wasOn = !table->isHidden();
+    if (on == wasOn) {
+        updateTableHeader();
+        return;
+    }
+    if (!on)
+        splitBeforeCollapse = leftSplitter->sizes();
+    table->setVisible(on);
+    updateTableHeader();
+    tableSection->setMaximumHeight(on ? QWIDGETSIZE_MAX : tableHeader->sizeHint().height());
+    if (on) {
+        QList<int> sizes = splitBeforeCollapse;
+        if (sizes.size() != 2 || sizes[1] <= tableHeader->sizeHint().height()) {
+            const int total = qMax(1, leftSplitter->height());
+            sizes = {total * 65 / 100, total - total * 65 / 100};
+        }
+        leftSplitter->setSizes(sizes);
+    }
 }
 
 // Cinematic mode (for presenting): the window goes full screen and everything but the 3D view
-// is hidden — header, input, stage row, table, side panels and the main window's tabs. The
-// 3D view itself never moves to another window (Qt 6.8's QQuickWidget does not survive that).
+// is hidden — header, stage bar, overlays, playback bar, table section, sidebar and the main
+// window's tabs. The 3D view itself never moves to another window (Qt 6.8's QQuickWidget does
+// not survive that).
 void AutomataLabPage::setCinematic(bool on, bool fullScreen)
 {
 #ifdef HAS_3D_EXPLAINER
@@ -631,14 +984,19 @@ void AutomataLabPage::setCinematic(bool on, bool fullScreen)
     if (on) {
         setThreeD(true);
         hiddenForCinematic.clear();
-        // Every visible widget of this page that does not contain the 3D view, and the
-        // table / other widgets inside the drawing area.
-        for (QWidget* child : findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
-            if (child->isVisible() && !child->isAncestorOf(view3d))
-                hiddenForCinematic << child;
+        // Every visible widget of this page that does not contain the 3D view: at each level
+        // from the 3D view up to the page, the siblings of the branch that leads to it (the 2D
+        // view, the canvas overlays, the playback bar, the table section and splitter handle,
+        // the sidebar, the stage bar and the header).
+        for (QWidget* level = view3d->parentWidget(); level; level = level->parentWidget()) {
+            for (QWidget* child : level->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
+                if (child->isVisible() && !child->isWindow() && child != view3d &&
+                    !child->isAncestorOf(view3d))
+                    hiddenForCinematic << child;
+            }
+            if (level == this)
+                break;
         }
-        if (table->isVisible())
-            hiddenForCinematic << table;
         // The tab bar of the main window (Compiler | Automata Lab), and anything else around us.
         for (QWidget* w = parentWidget(); w && w != window; w = w->parentWidget()) {
             for (QWidget* sibling : w->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly)) {
@@ -662,21 +1020,24 @@ void AutomataLabPage::setCinematic(bool on, bool fullScreen)
                 w->show();
         }
         hiddenForCinematic.clear();
-        layout()->setContentsMargins(20, 16, 20, 16);
+        layout()->setContentsMargins(PAGE_MARGINS);
         window->setWindowState(windowStateBeforeCinematic);
         cinematicFullScreen = false;
         setFocusMode(stepPanel->isPlaying());
+        applyResponsive();
+        updateOverlays();
     }
     view3d->controller()->setImmersive(on, cinematicFullScreen);
     for (QShortcut* shortcut : cinematicKeys)
         shortcut->setEnabled(on);
 #else
     Q_UNUSED(on);
+    Q_UNUSED(fullScreen);
 #endif
 }
 
 // Inserts the DFA of the selected stage (the subset DFA when the NFA stage is selected) into
-// the array of structures under the next free ID.
+// the array of structures under the next free ID. The result shows briefly next to Save.
 void AutomataLabPage::saveToStore()
 {
     if (!built)
@@ -690,16 +1051,22 @@ void AutomataLabPage::saveToStore()
 
     std::string error;
     saveStatus->show();
+    QTimer::singleShot(6000, saveStatus, [this] { saveStatus->hide(); });
     if (!store.insert(copy, &error)) {
-        saveStatus->setText(QString::fromStdString(error));
+        const QString message = QString::fromStdString(error);
+        saveStatus->setText(message);
+        saveStatus->setToolTip(message);
         setRole(saveStatus, "error");
         return;
     }
-    saveStatus->setText(tr("Saved as ID %1 — \"%2\" (%3 / %4 slots used).")
-                            .arg(copy.id)
-                            .arg(QString::fromStdString(copy.name))
-                            .arg(store.size())
-                            .arg(store.capacity()));
+    const QString full = tr("Saved as ID %1 — \"%2\" (%3 / %4 slots used).")
+                             .arg(copy.id)
+                             .arg(QString::fromStdString(copy.name))
+                             .arg(store.size())
+                             .arg(store.capacity());
+    saveStatus->setText(tr("Saved as ID %1").arg(copy.id));
+    saveStatus->setToolTip(full);
+    saveButton->setToolTip(full);
     setRole(saveStatus, "success");
     emit automatonSaved();
 }

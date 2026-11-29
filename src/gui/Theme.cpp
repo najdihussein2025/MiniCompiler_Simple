@@ -33,7 +33,8 @@ QString fillColours(QString sheet)
         {"@borderStrong", borderStrong}, {"@border", border},
         {"@textPrimary", textPrimary},   {"@textSecondary", textSecondary},
         {"@textMuted", textMuted},       {"@error", error},
-        {"@success", success},
+        {"@success", success},           {"@cardBorder", cardBorder},
+        {"@controlBorder", controlBorder}, {"@focusRing", focusRing},
     };
     // Longer names first ("@accentDark" before "@accent") so no name eats a prefix of another.
     for (const auto& [name, colour] : colours)
@@ -121,6 +122,76 @@ QScrollBar::handle:horizontal { min-width: 24px; }
 QScrollBar::handle:hover { background: @textMuted; }
 QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
+
+QLabel[role="cardTitle"] { color: #6B7280; font-size: 9pt; font-weight: 600; }
+QLabel[role="verdictOk"] { color: #15803D; background: #F0FDF4; border: 1px solid #BBF7D0;
+                           border-radius: 6px; padding: 6px 8px; font-weight: 600; }
+QLabel[role="verdictBad"] { color: #B91C1C; background: #FEF2F2; border: 1px solid #FECACA;
+                            border-radius: 6px; padding: 6px 8px; font-weight: 600; }
+
+/* Automata Lab only (scoped by the page's object name, so the Compiler page is unaffected).
+   TransitionTable and the "TEST A WORD" card (#simulationCard) style themselves. */
+QWidget#automataLab { background: @window; }
+#automataLab QFrame[role="card"], #automataLab QFrame#canvasCard {
+    background: @surface; border: 1px solid @cardBorder; border-radius: 10px; }
+#automataLab QGraphicsView { border: none; border-radius: 10px; }
+#automataLab QWidget#playbackBar { background: @surface; border-top: 1px solid @cardBorder;
+                                   border-bottom-left-radius: 10px; border-bottom-right-radius: 10px; }
+#automataLab QScrollArea[role="trace"] { background: #F9FAFB; border: 1px solid @cardBorder; border-radius: 6px; }
+#automataLab QLabel[role="trace"] { background: #F9FAFB; padding: 4px 8px; border-radius: 6px; }
+
+#automataLab QLabel[role="labTitle"] { font-size: 16pt; font-weight: 600; color: #0F172A; }
+#automataLab QLabel[role="cardTitle"] { color: #64748B; font-size: 9pt; font-weight: 600; }
+#automataLab QLabel[role="subtitle"] { color: #64748B; }
+#automataLab QLabel[role="status"] { color: #64748B; font-size: 9pt; }
+#automataLab QLabel[role="caption"] { background: #CC0F172A; color: white; border-radius: 8px; font-size: 11pt; }
+#automataLab QLabel[role="canvasHint"] { color: #94A3B8; font-size: 12pt; background: transparent; }
+
+/* Buttons: white outlines; the accent only for Build, Run, Play and the active segment. */
+#automataLab QPushButton, #automataLab QToolButton[iconButton="true"], #automataLab QToolButton[menuButton="true"] {
+    background: @surface; color: #334155; border: 1px solid @controlBorder;
+    border-radius: 8px; padding: 0 14px; min-height: 30px; font-weight: normal; }
+#automataLab QToolButton[iconButton="true"] { padding: 0; font-size: 11pt; }
+#automataLab QToolButton[menuButton="true"]::menu-indicator { image: none; width: 0; }
+#automataLab QToolButton[iconButton="true"]::menu-indicator { image: none; width: 0; }
+#automataLab QPushButton:hover, #automataLab QToolButton[iconButton="true"]:hover,
+#automataLab QToolButton[menuButton="true"]:hover { background: #F1F5F9; color: #0F172A; }
+#automataLab QPushButton:pressed, #automataLab QToolButton[iconButton="true"]:pressed,
+#automataLab QToolButton[menuButton="true"]:pressed { background: #E2E8F0; }
+#automataLab QToolButton[iconButton="true"]:checked { background: @surface; color: #334155; }
+#automataLab QPushButton:disabled, #automataLab QToolButton[iconButton="true"]:disabled {
+    background: @surface; color: #CBD5E1; border-color: #EEF2F6; }
+#automataLab QPushButton:focus, #automataLab QToolButton[iconButton="true"]:focus { border: 1px solid @focusRing; }
+#automataLab QToolButton[overlay="true"] { background: rgba(255, 255, 255, 230); }
+
+#automataLab QPushButton[segment="first"], #automataLab QPushButton[segment="middle"],
+#automataLab QPushButton[segment="last"] { border-radius: 0; padding: 0 12px; margin: 0; }
+#automataLab QPushButton[segment="first"] { border-top-left-radius: 8px; border-bottom-left-radius: 8px; }
+#automataLab QPushButton[segment="middle"] { border-left: none; }
+#automataLab QPushButton[segment="last"] { border-left: none; border-top-right-radius: 8px; border-bottom-right-radius: 8px; }
+
+#automataLab QPushButton[primary="true"], #automataLab QToolButton[primary="true"],
+#automataLab QPushButton[segment="first"]:checked, #automataLab QPushButton[segment="middle"]:checked, #automataLab QPushButton[segment="last"]:checked {
+    background: @accent; color: white; border: 1px solid @accent; font-weight: 600; }
+#automataLab QPushButton[primary="true"]:hover, #automataLab QToolButton[primary="true"]:hover,
+#automataLab QPushButton[segment="first"]:checked:hover, #automataLab QPushButton[segment="middle"]:checked:hover, #automataLab QPushButton[segment="last"]:checked:hover { background: @accentDark; border-color: @accentDark; color: white; }
+#automataLab QPushButton[primary="true"]:pressed, #automataLab QToolButton[primary="true"]:pressed,
+#automataLab QPushButton[segment="first"]:checked:pressed, #automataLab QPushButton[segment="middle"]:checked:pressed, #automataLab QPushButton[segment="last"]:checked:pressed { background: #1E40AF; border-color: #1E40AF; }
+#automataLab QPushButton[primary="true"]:disabled, #automataLab QToolButton[primary="true"]:disabled {
+    background: #BFDBFE; border-color: #BFDBFE; color: white; }
+
+#automataLab QToolButton[role="sectionHeader"] { background: transparent; border: none; color: #64748B;
+                                                 font-weight: 600; padding: 4px 2px; text-align: left; }
+#automataLab QToolButton[role="sectionHeader"]:hover { color: #0F172A; }
+
+#automataLab QLineEdit { border: 1px solid @controlBorder; border-radius: 8px; padding: 4px 10px; }
+#automataLab QLineEdit:focus { border: 1px solid @accent; }
+#automataLab QLineEdit[invalid="true"] { border: 1px solid @error; }
+
+#automataLab QListWidget[role="history"] { border: 1px solid @cardBorder; border-radius: 8px; background: @surface;
+                                           font-size: 9pt; padding: 2px; }
+#automataLab QListWidget[role="history"]::item { padding: 3px 6px; border-radius: 4px; }
+#automataLab QListWidget[role="history"]::item:selected { background: @accentFaint; color: #0F172A; }
 )";
 
 }   // namespace
